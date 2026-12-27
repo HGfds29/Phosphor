@@ -1,0 +1,8 @@
+/target
+/debug.log
+/Windows-universal-samples-*/
+/Config/
+/Config
+/.cargo/
+/node_modules/
+/package-lock.json
