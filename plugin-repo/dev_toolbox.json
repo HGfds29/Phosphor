@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "id": "dev-toolbox",
+  "name": "开发工具箱",
+  "version": "1.0.0",
+  "author": "HGfds29",
+  "description": "演示如何用插件重新分类内置模块，并添加一条 GitHub 快捷入口",
+  "enabled": true,
+  "items": [
+    {
+      "category": "开发工具箱",
+      "id": "toolbox-sysmon",
+      "name": "系统体检",
+      "desc": "打开内置系统监视器，直接看 CPU / 内存 / 磁盘 / 网络曲线",
+      "action": {
+        "type": "builtin",
+        "module": "sysmon"
+      }
+    },
+    {
+      "category": "开发工具箱",
+      "id": "toolbox-lenia",
+      "name": "生命实验室",
+      "desc": "打开内置 Lenia 连续生命 / 粒子星云",
+      "action": {
+        "type": "builtin",
+        "module": "lenia"
+      }
+    },
+    {
+      "category": "开发工具箱",
+      "id": "toolbox-repo",
+      "name": "打开 Phosphor 仓库",
+      "desc": "在浏览器里打开 GitHub 上的 Phosphor 项目主页",
+      "action": {
+        "type": "url",
+        "url": "https://github.com/HGfds29/Phosphor"
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "id": "cyber-quotes",
+      "name": "赛博语录",
+      "version": "1.0.0",
+      "author": "HGfds29",
+      "category": "文本",
+      "description": "在菜单里加一个「赛博语录」分类，读几句赛博朋克 / 极客风格台词",
+      "file": "cyber_quotes.json",
+      "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/cyber_quotes.json",
+      "sha256": "bf916d8814856b8bac14ff291f8c5de3f23eb544bb71b6d2bb4f27169b7c8d7e"
+    },
+    {
+      "id": "dev-toolbox",
+      "name": "开发工具箱",
+      "version": "1.0.0",
+      "author": "HGfds29",
+      "category": "工具",
+      "description": "把内置系统监视器 / Lenia 重新分类，并加一条 GitHub 仓库快捷入口",
+      "file": "dev_toolbox.json",
+      "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/dev_toolbox.json",
+      "sha256": "3db162c3b9ebf89f343cf1c8610fe82022be6b482b7df3493b4edd38603f55c5"
+    }
+  ]
+}
