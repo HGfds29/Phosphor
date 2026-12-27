@@ -1,0 +1,333 @@
+use std::io::{self, Write};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use crossterm::cursor::{Hide, MoveTo};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::style::{Print, ResetColor};
+use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
+use crossterm::queue;
+
+use crate::audio;
+use crate::color::Palette;
+use crate::plugins::{Action, BuiltinModule, Registry};
+use crate::server::{self, Account, UpdateInfo};
+use crate::ui::{queue_clear_screen, terminal_cols_rows};
+
+use super::state::{LoginDialog, spawn_update_check};
+
+/// 执行菜单项/插件热键对应的动作；Builtin/Text 占满屏幕运行，Command 临时退出菜单执行
+pub(super) fn execute_action(
+    action: &Action,
+    out: &mut impl Write,
+    palette: &Palette,
+    registry: &Registry,
+    spectrum: &audio::Spectrum,
+    status: &mut String,
+) -> io::Result<()> {
+    match action {
+        Action::Builtin(BuiltinModule::MusicSpectrum) => {
+            status.clear();
+            crate::modules::music_spectrum::run(out, palette, spectrum)?;
+        }
+        Action::Builtin(BuiltinModule::Render3d) => {
+            status.clear();
+            crate::modules::render3d::run(out, palette)?;
+        }
+        Action::Builtin(BuiltinModule::FallingSand) => {
+            status.clear();
+            crate::modules::falling_sand::run(out, palette)?;
+        }
+        Action::Builtin(BuiltinModule::Hyperdrive) => {
+            status.clear();
+            crate::modules::hyperdrive::run(out, palette, spectrum)?;
+        }
+        Action::Builtin(BuiltinModule::CyberEye) => {
+            status.clear();
+            crate::modules::cyber_eye::run(out, palette, spectrum)?;
+        }
+        Action::Text { title, content } => {
+            status.clear();
+            crate::modules::text_viewer::run(out, palette, title, content)?;
+        }
+        Action::Command { command } => {
+            *status = crate::plugins::exec::run_command(out, palette, command)?;
+        }
+        Action::Url { url } => {
+            *status = match crate::plugins::exec::open_url(url) {
+                Ok(()) => format!("已在默认浏览器打开：{url}"),
+                Err(e) => format!("打开链接失败：{e}"),
+            };
+        }
+        Action::PalettePicker => {
+            *status = "在主菜单按 C 打开配色方案".to_string();
+        }
+        Action::Dll { plugin, action } => {
+            *status = registry.invoke_dll(*plugin, action);
+        }
+        Action::DllModule { plugin, action } => {
+            *status = run_dll_module(out, palette, registry, *plugin, action)?;
+        }
+        Action::ServerLogin => {
+            *status = "请在主菜单选择「账号登录」".to_string();
+        }
+        Action::ServerLogout => {
+            *status = "请在主菜单选择「退出登录」".to_string();
+        }
+        Action::CheckUpdate => {
+            *status = "请在主菜单选择「检查更新」".to_string();
+        }
+    }
+    Ok(())
+}
+
+/// 处理内置的在线动作（登录、退出登录、检查更新）；返回 true 表示已处理，调用方不必再执行 execute_action。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn handle_online_action(
+    action: &Action,
+    account: &mut Option<Account>,
+    login_dialog: &mut Option<LoginDialog>,
+    pending_update: &mut Option<UpdateInfo>,
+    checking_update: &mut bool,
+    check_tx: &mpsc::Sender<Result<server::UpdateCheck, server::ServerError>>,
+    status: &mut String,
+) -> bool {
+    match action {
+        Action::ServerLogin => {
+            let prefill = account.as_ref().map(|a| a.username.clone());
+            *login_dialog = Some(LoginDialog::new(prefill.as_deref(), false));
+            status.clear();
+            true
+        }
+        Action::ServerLogout => {
+            if let Some(acct) = account.take() {
+                server::clear_account();
+                *pending_update = None;
+                *status = "已退出登录".to_string();
+                // 通知服务器吊销令牌，失败也不影响本机退出
+                let _ = std::thread::Builder::new()
+                    .name("phosphor-logout".into())
+                    .spawn(move || {
+                        let _ = server::logout(&acct);
+                    });
+            } else {
+                *status = "当前没有登录账号".to_string();
+            }
+            true
+        }
+        Action::CheckUpdate => {
+            if let Some(acct) = account.as_ref() {
+                if *checking_update {
+                    *status = "正在检查更新…".to_string();
+                } else if spawn_update_check(acct, check_tx) {
+                    *checking_update = true;
+                    *status = "正在检查更新…".to_string();
+                } else {
+                    *status = "无法启动更新检查线程".to_string();
+                }
+            } else {
+                *login_dialog = Some(LoginDialog::new(None, true));
+                *status = "请先登录：登录成功后会自动检查更新".to_string();
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// 运行 DLL 自定义模块：插件每帧返回完整 ANSI 画面，宿主负责同步刷新、清屏时机和事件转发。
+/// 返回的字符串是结束后要显示在菜单底栏的提示（正常退出为空）。
+pub(super) fn run_dll_module(
+    out: &mut impl Write,
+    palette: &Palette,
+    registry: &Registry,
+    plugin: usize,
+    action_id: &str,
+) -> io::Result<String> {
+    let result = run_dll_module_inner(out, palette, registry, plugin, action_id);
+    registry.close_dll_module(plugin, action_id);
+    let _ = queue!(out, Hide);
+    result
+}
+
+fn run_dll_module_inner(
+    out: &mut impl Write,
+    palette: &Palette,
+    registry: &Registry,
+    plugin: usize,
+    action_id: &str,
+) -> io::Result<String> {
+    let start = Instant::now();
+    let mut viewport = terminal_cols_rows()?;
+    let mut force_clear = true;
+    let mut status_msg = String::new();
+
+    'frames: loop {
+        // 窗口尺寸变化后同步给插件并清屏重绘；不每帧清屏，避免闪烁
+        let actual = terminal_cols_rows()?;
+        if actual != viewport {
+            viewport = actual;
+            force_clear = true;
+            let ev = serde_json::json!({
+                "type": "resize",
+                "cols": viewport.0,
+                "rows": viewport.1,
+            })
+            .to_string();
+            if let Ok(code) = registry.event_dll_module(plugin, action_id, &ev) {
+                if code != 0 {
+                    break;
+                }
+            }
+        }
+
+        let ctx = module_context_json(
+            registry,
+            plugin,
+            action_id,
+            palette,
+            viewport.0,
+            viewport.1,
+            start.elapsed().as_millis() as u64,
+        )
+        .to_string();
+        let frame = match registry.render_dll_module(plugin, action_id, &ctx) {
+            Ok(frame) => frame,
+            Err(e) => {
+                status_msg = e;
+                break;
+            }
+        };
+
+        // 与主菜单相同：整帧放进同步更新序列，首帧/缩放时先清屏，平时不清屏
+        let mut buf = Vec::with_capacity(frame.len() + 96);
+        queue!(buf, BeginSynchronizedUpdate)?;
+        if force_clear {
+            queue_clear_screen(&mut buf)?;
+            force_clear = false;
+        }
+        queue!(
+            buf,
+            MoveTo(0, 0),
+            Print(&frame),
+            ResetColor,
+            EndSynchronizedUpdate
+        )?;
+        out.write_all(&buf)?;
+        out.flush()?;
+
+        // 约 30fps；一次性处理积压事件。Esc 始终由宿主接管返回主菜单，其余键和缩放交给插件
+        if event::poll(Duration::from_millis(33))? {
+            let mut exit = false;
+            loop {
+                match event::read()? {
+                    Event::Resize(c, r) => {
+                        let next = ((c as usize).max(1), (r as usize).max(1));
+                        if next != viewport {
+                            viewport = next;
+                            force_clear = true;
+                            let ev = serde_json::json!({
+                                "type": "resize",
+                                "cols": viewport.0,
+                                "rows": viewport.1,
+                            })
+                            .to_string();
+                            if let Ok(code) = registry.event_dll_module(plugin, action_id, &ev) {
+                                if code != 0 {
+                                    exit = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    Event::Key(key)
+                        if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) =>
+                    {
+                        if key.code == KeyCode::Esc {
+                            exit = true;
+                            break;
+                        }
+                        let ev = key_event_json(&key.code, key.modifiers).to_string();
+                        if let Ok(code) = registry.event_dll_module(plugin, action_id, &ev) {
+                            if code != 0 {
+                                exit = true;
+                                break;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                if !event::poll(Duration::ZERO)? {
+                    break;
+                }
+            }
+            if exit {
+                break 'frames;
+            }
+        }
+    }
+    Ok(status_msg)
+}
+
+/// 给 DLL 自定义模块的每帧上下文：终端尺寸、经过毫秒、当前配色和主题文案
+pub(super) fn module_context_json(
+    registry: &Registry,
+    plugin: usize,
+    action_id: &str,
+    palette: &Palette,
+    cols: usize,
+    rows: usize,
+    time_ms: u64,
+) -> serde_json::Value {
+    let stops: Vec<[u8; 3]> = palette.stops.iter().map(|c| [c.r, c.g, c.b]).collect();
+    serde_json::json!({
+        "type": "module_context",
+        "action_id": action_id,
+        "plugin": registry.dll_plugin_label(plugin),
+        "version": env!("CARGO_PKG_VERSION"),
+        "cols": cols,
+        "rows": rows,
+        "time_ms": time_ms,
+        "palette": {
+            "name": palette.name,
+            "stops": stops,
+        },
+        "theme": {
+            "title": registry.title(),
+            "tagline": registry.tagline(),
+            "menu_title": registry.menu_title(),
+            "welcome": registry.welcome(),
+        },
+    })
+}
+
+/// 把 crossterm 按键转换成发给 DLL 模块的统一 JSON 事件
+pub(super) fn key_event_json(code: &KeyCode, mods: KeyModifiers) -> serde_json::Value {
+    let key = match code {
+        KeyCode::Char(c) => c.to_string(),
+        KeyCode::Up => "up".to_string(),
+        KeyCode::Down => "down".to_string(),
+        KeyCode::Left => "left".to_string(),
+        KeyCode::Right => "right".to_string(),
+        KeyCode::Enter => "enter".to_string(),
+        KeyCode::Tab => "tab".to_string(),
+        KeyCode::BackTab => "back_tab".to_string(),
+        KeyCode::Backspace => "backspace".to_string(),
+        KeyCode::Delete => "delete".to_string(),
+        KeyCode::Insert => "insert".to_string(),
+        KeyCode::Home => "home".to_string(),
+        KeyCode::End => "end".to_string(),
+        KeyCode::PageUp => "page_up".to_string(),
+        KeyCode::PageDown => "page_down".to_string(),
+        KeyCode::F(n) => format!("f{n}"),
+        _ => "other".to_string(),
+    };
+    serde_json::json!({
+        "type": "key",
+        "key": key,
+        "ctrl": mods.contains(KeyModifiers::CONTROL),
+        "shift": mods.contains(KeyModifiers::SHIFT),
+        "alt": mods.contains(KeyModifiers::ALT),
+    })
+}
+
