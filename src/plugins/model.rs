@@ -8,6 +8,16 @@ pub(crate) enum BuiltinModule {
     FallingSand,
     Hyperdrive,
     CyberEye,
+    SysMonitor,
+    MatrixRain,
+    Clock,
+    Wireframe,
+    CodeStream,
+    NeonCity,
+    Lenia,
+    ImageArt,
+    SplitView,
+    Screensaver,
 }
 
 /// 插件菜单项或热键触发的动作
@@ -27,8 +37,12 @@ pub(crate) enum Action {
     ServerLogin,
     /// 退出当前服务器账号（清除本机保存的登录状态）
     ServerLogout,
-    /// 从 Phosphor 服务器检查并获取更新
+    /// 从 GitHub Releases 检查更新
     CheckUpdate,
+    /// 打开 GitHub 在线插件中心
+    PluginCenter,
+    /// 查看成就徽章与彩蛋说明
+    Achievements,
 }
 
 impl Action {
@@ -45,6 +59,8 @@ impl Action {
             Action::ServerLogin => " 登录 ",
             Action::ServerLogout => " 登出 ",
             Action::CheckUpdate => " 更新 ",
+            Action::PluginCenter => " 商店 ",
+            Action::Achievements => " 成就 ",
         }
     }
 }

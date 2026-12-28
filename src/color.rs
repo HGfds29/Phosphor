@@ -329,6 +329,57 @@ pub const PALETTES: &[Palette] = &[
     },
 ];
 
+/// 隐藏配色：主菜单输入 Konami 秘技后解锁
+pub const HIDDEN_PALETTE: Palette = Palette {
+    name: "隐藏·彩虹过载",
+    stops: &[
+        Rgb::from_hex(0xFF2BD6),
+        Rgb::from_hex(0x00F5FF),
+        Rgb::from_hex(0xFFE45C),
+        Rgb::from_hex(0x7CFF4F),
+    ],
+};
+
+const NEW_YEAR_PALETTE: Palette = Palette {
+    name: "限定·新年焰火",
+    stops: &[
+        Rgb::from_hex(0x6A4A00),
+        Rgb::from_hex(0xFFD34D),
+        Rgb::from_hex(0x4DE8FF),
+        Rgb::from_hex(0xFFFFFF),
+    ],
+};
+
+const HALLOWEEN_PALETTE: Palette = Palette {
+    name: "限定·万圣夜",
+    stops: &[
+        Rgb::from_hex(0x2A0B45),
+        Rgb::from_hex(0xFF7A00),
+        Rgb::from_hex(0xA855F7),
+        Rgb::from_hex(0xFFF1B8),
+    ],
+};
+
+const CHRISTMAS_PALETTE: Palette = Palette {
+    name: "限定·圣诞夜",
+    stops: &[
+        Rgb::from_hex(0x0B4D2C),
+        Rgb::from_hex(0x2BD67B),
+        Rgb::from_hex(0xFF3B3B),
+        Rgb::from_hex(0xFFF0B3),
+    ],
+};
+
+/// 特殊日期限定配色：12/31~1/1 新年、10/31 万圣夜、12/24~12/25 圣诞夜
+pub fn seasonal_palette_for(month: u32, day: u32) -> Option<&'static Palette> {
+    match (month, day) {
+        (12, 31) | (1, 1) => Some(&NEW_YEAR_PALETTE),
+        (10, 31) => Some(&HALLOWEEN_PALETTE),
+        (12, 24) | (12, 25) => Some(&CHRISTMAS_PALETTE),
+        _ => None,
+    }
+}
+
 /// 按名称或别名查找内置配色（插件 theme.palette 使用）
 pub fn find_palette(name: &str) -> Option<&'static Palette> {
     let key = name.trim().to_lowercase();
@@ -387,5 +438,32 @@ pub fn enable_ansi() {
         if GetConsoleMode(handle, &mut mode) != 0 {
             let _ = SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seasonal_palettes_only_on_special_dates() {
+        assert_eq!(seasonal_palette_for(1, 1).unwrap().name, "限定·新年焰火");
+        assert_eq!(seasonal_palette_for(12, 31).unwrap().name, "限定·新年焰火");
+        assert_eq!(seasonal_palette_for(10, 31).unwrap().name, "限定·万圣夜");
+        assert_eq!(seasonal_palette_for(12, 24).unwrap().name, "限定·圣诞夜");
+        assert_eq!(seasonal_palette_for(12, 25).unwrap().name, "限定·圣诞夜");
+        assert!(seasonal_palette_for(12, 28).is_none());
+        assert!(seasonal_palette_for(6, 1).is_none());
+    }
+
+    #[test]
+    fn hidden_palette_is_bright_and_distinct() {
+        assert_eq!(HIDDEN_PALETTE.stops.len(), 4);
+        let sum: u32 = HIDDEN_PALETTE
+            .stops
+            .iter()
+            .map(|c| c.r as u32 + c.g as u32 + c.b as u32)
+            .sum();
+        assert!(sum > 4 * 300, "隐藏配色不能太暗，sum={sum}");
     }
 }

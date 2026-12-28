@@ -12,6 +12,7 @@ pub(crate) fn ensure_default_files(dir: &Path) -> std::io::Result<()> {
             .map(|cur| {
                 cur.starts_with("Phosphor 插件说明")
                     && !cur.contains("phosphor_plugin_module_render")
+                    && !cur.contains("plugin_center")
             })
             .unwrap_or(false)
     } else {
@@ -21,7 +22,17 @@ pub(crate) fn ensure_default_files(dir: &Path) -> std::io::Result<()> {
         fs::write(&readme, PLUGIN_README)?;
     }
     let example = dir.join("example.json");
-    if !example.exists() {
+    if example.exists() {
+        // 只升级我们自己生成的旧版示例（分类还叫“插件”的那种），不覆盖用户改过的内容
+        if let Ok(cur) = fs::read_to_string(&example) {
+            if cur.contains("\"id\": \"example\"")
+                && cur.contains("\"category\": \"插件\"")
+                && cur.contains("看看如何自定义主题和菜单")
+            {
+                fs::write(&example, DEFAULT_EXAMPLE)?;
+            }
+        }
+    } else {
         fs::write(&example, DEFAULT_EXAMPLE)?;
     }
     Ok(())
@@ -37,7 +48,7 @@ pub(crate) const DEFAULT_EXAMPLE: &str = r##"{
   "enabled": true,
   "items": [
     {
-      "category": "插件",
+      "category": "帮助与示例",
       "name": "插件说明",
       "desc": "看看如何自定义主题和菜单",
       "action": {
@@ -47,7 +58,7 @@ pub(crate) const DEFAULT_EXAMPLE: &str = r##"{
       }
     },
     {
-      "category": "插件",
+      "category": "帮助与示例",
       "name": "命令行示例",
       "desc": "在终端执行命令并暂停查看输出",
       "action": {
@@ -133,6 +144,8 @@ pub(crate) const PLUGIN_README: &str = r##"Phosphor 插件说明
 
 1) 挂内置模块（可改名、换分类、做快捷入口）
    { "type": "builtin", "module": "music_spectrum" }   // 可选：music_spectrum / render3d / falling_sand / hyperdrive（warp / star / tunnel） / cyber_eye（eye / iris）
+                                                       //       sysmon（monitor）/ matrix_rain（matrix / rain）/ clock / wireframe（wire）/ code_stream（code / binary）
+                                                       //       neon_city（city / neon）/ lenia（nebula / particles）/ image_art（image / art / picture）/ split_view（split）/ screensaver
 
 2) 全屏阅读文本（支持滚动）
    { "type": "text", "title": "标题（可选，默认条目名）", "content": "支持\n换行" }
@@ -148,6 +161,15 @@ pub(crate) const PLUGIN_README: &str = r##"Phosphor 插件说明
 
 6) DLL 自绘全屏模块（只能写在 DLL 的 manifest 里；画面、动画、按键全由插件决定）
    { "type": "dll_module", "id": "clock" }
+
+7) 打开 GitHub 插件中心 / 成就页面（JSON 插件和热键也可用）
+   { "type": "plugin_center" }
+   { "type": "achievements" }
+
+在线分发（更新与插件）全部走 GitHub 仓库 HGfds29/Phosphor：
+· 检查更新读取仓库的 Latest Release，下载其中的 Windows .exe 附件
+· 插件中心读取仓库 main 分支的 plugin-repo/index.json，并只允许从 GitHub 域名下载 .json / .dll 插件
+· 登录 / 注册仍然使用 Phosphor 账号服务器，和更新、插件分发无关
 
 四、模块 id 与依赖（附属模块）
 ------------------------------
@@ -171,8 +193,10 @@ pub(crate) const PLUGIN_README: &str = r##"Phosphor 插件说明
   1) 另一个插件的 id（顶层 "id" 字段，默认是文件名）
   2) 另一个条目的 "id"（dll / json 插件均可）
   3) 内置能力：music_spectrum（别名 music / spectrum）、render3d（3d / render）、
-     falling_sand（sand）、hyperdrive（warp / star / tunnel）、cyber_eye（eye / iris）、server（online）、server_login、server_logout、check_update、
-     palette_picker
+     falling_sand（sand）、hyperdrive（warp / star / tunnel）、cyber_eye（eye / iris）、
+     sysmon（monitor）、matrix_rain（matrix / rain）、clock、wireframe（wire）、code_stream（code / binary）、
+     neon_city（city / neon）、lenia（nebula / particles）、image_art（image / art / picture）、split_view（split / multiview）、screensaver、
+     server（online）、server_login、server_logout、check_update、plugin_center（plugin_store）、achievements（badges）、palette_picker
 · 支持依赖链和任意文件顺序；找不到依赖、依赖插件被禁用/加载失败、循环依赖都会报错。
 · 只有依赖全部满足的插件/条目才会出现在菜单里；错误详情见 Config/plugins/errors.log。
 
@@ -216,7 +240,7 @@ WASD / HJKL / [ / ] / \ / ? 等菜单自带按键上，否则会优先触发你�
         "type": "module_context",
         "action_id": "clock",
         "plugin": "my-plugin.dll",
-        "version": "0.1.0",
+        "version": "0.2.2.3.0007",
         "cols": 120, "rows": 30, "time_ms": 1234,
         "palette": { "name": "熔岩", "stops": [[r,g,b],[r,g,b],...] },
         "theme": { "title": "...", "tagline": "...", "menu_title": "...", "welcome": "..." }

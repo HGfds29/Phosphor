@@ -1,9 +1,12 @@
 // 基础配置与终端外观
+mod achievements;
 mod color;
 mod config;
+mod github;
 mod spinner;
 mod startup;
 mod ui;
+mod version;
 
 // 菜单与插件系统
 mod menu;
@@ -29,7 +32,10 @@ fn main() {
     // Config 存在时先读一次插件，让插件主题也能作用到启动横幅/欢迎语；
     // 首次启动时 Config/plugins 还不存在，这次得到的是空注册表。
     let pre = plugins::Registry::load();
-    let initial_palette = color::pick_palette();
+    // 特殊日期优先使用限定配色，其余日期随机挑一套
+    let (month, day) = modules::clock::local_month_day();
+    let seasonal = color::seasonal_palette_for(month, day);
+    let initial_palette = seasonal.unwrap_or_else(color::pick_palette);
     let palette = pre.palette(initial_palette);
     let banner = pre.banner(startup::BANNER).to_string();
     let welcome = pre.welcome().to_string();
@@ -44,7 +50,13 @@ fn main() {
     let palette = registry.palette(palette);
     let banner = registry.banner(startup::BANNER).to_string();
 
-    if let Err(e) = menu::run(&banner, palette, &registry) {
+    // 限定配色真正生效时记录「限定收藏家」进度
+    if seasonal.is_some_and(|sp| sp.name == palette.name) {
+        let mut ach = achievements::Achievements::load();
+        ach.unlock_flag(achievements::Flag::Seasonal);
+    }
+
+    if let Err(e) = menu::run(&banner, palette, registry) {
         eprintln!("菜单运行出错: {e}");
     }
 }

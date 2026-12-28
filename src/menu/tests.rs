@@ -1,6 +1,7 @@
 use super::actions::{key_event_json, module_context_json};
 use super::login_view::draw_login_screen;
-use super::main_view::draw;
+use super::main_view::{draw, menu_window_start};
+use super::notify::{NoticeKind, Popup, ToastCenter};
 use super::picker_view::draw_palette_picker;
 use super::state::*;
 use super::widgets::*;
@@ -33,10 +34,13 @@ use crate::ui::display_width;
     #[test]
     fn expanded_inserts_items_below_category() {
         let cats = builtin_categories();
-        let rows = visible_rows(&cats, &[true, false, false, false]);
+        let mut expanded = vec![false; cats.len()];
+        expanded[0] = true;
+        let rows = visible_rows(&cats, &expanded);
         assert!(matches!(rows[0], Row::Category(0)));
         assert!(matches!(rows[1], Row::Item(0, 0)));
-        assert!(matches!(rows[2], Row::Category(1)));
+        assert!(matches!(rows[cats[0].items.len()], Row::Item(0, _)));
+        assert!(matches!(rows[cats[0].items.len() + 1], Row::Category(1)));
     }
 
     #[test]
@@ -107,7 +111,8 @@ use crate::ui::display_width;
             p.stops.len()
         );
         assert_eq!(ctx["theme"]["title"], "PHOSPHOR");
-        assert_eq!(ctx["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(ctx["version"], crate::version::APP_VERSION);
+        assert_eq!(ctx["version"], "0.2.2.3.0007");
 
         let k = key_event_json(&KeyCode::Char('q'), KeyModifiers::NONE);
         assert_eq!(k["type"], "key");
@@ -196,6 +201,7 @@ use crate::ui::display_width;
             capturing: true,
         };
         let mut out = Vec::new();
+        let toasts = ToastCenter::new();
         draw(
             &mut out,
             crate::startup::BANNER,
@@ -217,6 +223,8 @@ use crate::ui::display_width;
             32,
             false,
             true,
+            &toasts,
+            None,
         )
         .unwrap();
         let text = String::from_utf8_lossy(&out);
@@ -229,7 +237,7 @@ use crate::ui::display_width;
     #[test]
     fn login_screen_renders_fields_and_handles_small_windows() {
         let palette = &color::PALETTES[0];
-        let dialog = LoginDialog::new(Some("player"), true);
+        let dialog = LoginDialog::new(Some("player"));
         let mut out = Vec::new();
         draw_login_screen(
             &mut out,
@@ -307,6 +315,71 @@ use crate::ui::display_width;
     }
 
     #[test]
+    fn menu_scrolls_early_keeping_rows_below_selected_visible() {
+        // 容量 8 行：选中第 6 行（第 7 行）时就开始上移，下方始终留出 2 行提示还有内容
+        assert_eq!(menu_window_start(0, 20, 8), 0);
+        assert_eq!(menu_window_start(5, 20, 8), 0);
+        assert_eq!(menu_window_start(6, 20, 8), 1);
+        assert_eq!(menu_window_start(7, 20, 8), 2);
+        assert_eq!(menu_window_start(19, 20, 8), 12);
+        // 列表装得下或不滚动时保持从第一行开始
+        assert_eq!(menu_window_start(3, 5, 10), 0);
+        assert_eq!(menu_window_start(3, 5, 0), 0);
+    }
+
+    #[test]
+    fn draws_toast_and_popup_overlay_over_menu() {
+        let registry = Registry::empty();
+        let cats = &registry.categories;
+        let rows = visible_rows(cats, &[]);
+        let expanded = vec![false; cats.len()];
+        let palette = &color::PALETTES[0];
+        let snap = AudioSnapshot::default();
+        let mut toasts = ToastCenter::new();
+        toasts.push("配色已切换", "当前配色：熔岩", NoticeKind::Info, 0.0);
+        let popup = Popup::new(
+            "快捷键与帮助",
+            vec!["C            切换配色方案".into(), "Q / Esc      退出 Phosphor".into()],
+            NoticeKind::Info,
+            0.0,
+        );
+        let mut out = Vec::new();
+        draw(
+            &mut out,
+            crate::startup::BANNER,
+            palette,
+            cats,
+            &registry,
+            &rows,
+            &expanded,
+            0,
+            "",
+            None,
+            0.0,
+            &LyricState::Idle,
+            0,
+            0,
+            &snap,
+            0.5,
+            100,
+            32,
+            true,
+            false,
+            &toasts,
+            Some(&popup),
+        )
+        .unwrap();
+        let text = String::from_utf8_lossy(&out);
+        // 弹窗和 Toast 都在同一个同步更新块里，没有额外 EndSynchronizedUpdate
+        assert_eq!(text.matches("\x1b[?2026h").count(), 1);
+        assert_eq!(text.matches("\x1b[?2026l").count(), 1);
+        assert!(text.contains("快捷键与帮助"));
+        assert!(text.contains("Enter / Esc 关闭"));
+        assert!(text.contains("配色已切换"));
+        assert!(text.contains("当前配色：熔岩"));
+    }
+
+    #[test]
     fn draws_after_resize_and_in_tiny_window_without_overflow() {
         let registry = Registry::empty();
         let cats = &registry.categories;
@@ -316,6 +389,7 @@ use crate::ui::display_width;
         let snap = AudioSnapshot::default();
         for (cols, tty_rows) in [(10usize, 5usize), (44, 16), (60, 20), (80, 24), (160, 48)] {
             let mut out = Vec::new();
+            let toasts = ToastCenter::new();
             draw(
                 &mut out,
                 crate::startup::BANNER,
@@ -337,6 +411,8 @@ use crate::ui::display_width;
                 tty_rows,
                 true,
                 false,
+                &toasts,
+                None,
             )
             .unwrap();
             let text = String::from_utf8_lossy(&out);

@@ -32,6 +32,16 @@ const PETALS: f32 = 8.0;
 const PUPIL: f32 = 0.32;
 /// 基础虹膜旋转速度 rad/s
 const SPIN: f32 = 0.14;
+/// 瞳孔半径的上下限
+const PUPIL_MIN: f32 = 0.21;
+const PUPIL_MAX: f32 = 0.36;
+/// 瞳孔收缩/放大的时间常数（秒）：收缩稍快、放大更慢，像真实瞳孔的呼吸
+const PUPIL_SHRINK_TAU: f32 = 0.55;
+const PUPIL_GROW_TAU: f32 = 0.95;
+/// 节拍触发条件：低音比上一帧抬升超过阈值、低音本身够响、且距上次触发已过冷却时间
+const BEAT_RISE: f32 = 0.08;
+const BEAT_FLOOR: f32 = 0.18;
+const BEAT_COOLDOWN: f32 = 0.65;
 /// 眼球外边界与眼白外边界
 const EYE_EDGE: f32 = 0.90;
 const SCLERA_EDGE: f32 = 0.85;
@@ -49,6 +59,10 @@ struct Anim {
     energy: f32,
     prev_bass: f32,
     beat: f32,
+    /// 当前平滑后的瞳孔半径（归一化坐标），只缓慢呼吸，不随节拍瞬跳
+    pupil_r: f32,
+    /// 距离上一次节拍触发过了多久（秒），用于冷却防连击
+    since_beat: f32,
     paused: bool,
     hud: bool,
 }
@@ -62,9 +76,42 @@ impl Anim {
             energy: 0.0,
             prev_bass: 0.0,
             beat: 0.0,
+            pupil_r: PUPIL,
+            since_beat: 99.0,
             paused: false,
             hud: true,
         }
+    }
+
+    /// 推进一帧动画：平滑低音/能量、冷却节拍，以及让瞳孔半径缓慢跟随
+    fn tick(&mut self, snap: &AudioSnapshot, dt: f32) {
+        let bass = avg_band(&snap.fine, 0, 8);
+        let energy = avg_all(&snap.fine);
+        let k = (dt * 8.5).min(1.0);
+        self.bass += (bass - self.bass) * k;
+        self.energy += (energy - self.energy) * k;
+        self.since_beat += dt;
+        // 只有低音明显抬起、且距上一次闪烁足够久才触发节拍，避免碎拍连击
+        if bass > self.prev_bass + BEAT_RISE && bass > BEAT_FLOOR && self.since_beat >= BEAT_COOLDOWN {
+            self.beat = 1.0;
+            self.since_beat = 0.0;
+        }
+        self.prev_bass = bass;
+        self.beat *= (-dt * 6.0).exp();
+        self.clock += dt;
+        self.spin += dt * (SPIN + self.bass * 0.48 + self.energy * 0.14);
+
+        // 瞳孔只随平滑后的低音缓慢呼吸：完全不叠加节拍冲击，避免一帧内突缩
+        let target = (PUPIL * (1.0 - self.bass * 0.17)
+            + 0.005 * (self.clock * 1.6).sin())
+        .clamp(PUPIL_MIN, PUPIL_MAX);
+        let tau = if target < self.pupil_r {
+            PUPIL_SHRINK_TAU
+        } else {
+            PUPIL_GROW_TAU
+        };
+        let follow = 1.0 - (-dt / tau).exp();
+        self.pupil_r += (target - self.pupil_r) * follow;
     }
 }
 
@@ -94,19 +141,7 @@ pub fn run(
         last = Instant::now();
         let snap = spectrum.snapshot();
         if !anim.paused {
-            let bass = avg_band(&snap.fine, 0, 8);
-            let energy = avg_all(&snap.fine);
-            let k = (dt * 8.5).min(1.0);
-            anim.bass += (bass - anim.bass) * k;
-            anim.energy += (energy - anim.energy) * k;
-            // 低频突然抬起且能量不低时触发一次故障闪烁
-            if bass > anim.prev_bass + 0.06 && bass > 0.15 && anim.beat < 0.30 {
-                anim.beat = 1.0;
-            }
-            anim.prev_bass = bass;
-            anim.beat *= (-dt * 6.0).exp();
-            anim.clock += dt;
-            anim.spin += dt * (SPIN + anim.bass * 0.48 + anim.energy * 0.14);
+            anim.tick(&snap, dt);
         }
         draw_frame(
             out,
@@ -230,10 +265,8 @@ fn draw_eye(canvas: &mut Canvas, palette: &Palette, snap: &AudioSnapshot, anim: 
     let unit = pw.min(ph) * 0.45;
     let accent = palette.stops.last().copied().unwrap_or(WHITE);
 
-    // 低音让瞳孔收缩，静止时有极轻微的呼吸
-    let pupil_r = (PUPIL * (1.0 - anim.bass * 0.17) - anim.beat * 0.035
-        + 0.005 * (anim.clock * 1.6).sin())
-    .clamp(0.21, 0.36);
+    // 低音让瞳孔缓慢呼吸：半径由 Anim::tick 平滑推进，这里不再叠加节拍瞬跳
+    let pupil_r = anim.pupil_r;
     let pupil_px = pupil_r * unit;
     let eye_px = EYE_EDGE * unit;
 
@@ -344,23 +377,8 @@ fn draw_eye(canvas: &mut Canvas, palette: &Palette, snap: &AudioSnapshot, anim: 
         );
     }
     // 中心镜头高光：安静时几乎不亮，低音/节拍时脉冲
-    let core_a = (0.10 + anim.bass * 0.50 + anim.beat * 0.25).min(0.9);
+    let core_a = (0.10 + anim.bass * 0.50 + anim.beat * 0.14).min(0.9);
     canvas.glow(cx, cy, Rgb::mix(accent, WHITE, 0.65), core_a);
-    if anim.beat > 0.55 {
-        let ring_r = pupil_px * (0.95 - 0.35 * anim.beat);
-        draw_dashed_ring(
-            canvas,
-            cx,
-            cy,
-            ring_r,
-            palette,
-            anim.clock * 0.6,
-            18,
-            0.8,
-            0.55 * anim.beat,
-            1.0,
-        );
-    }
 
     // ===== 眼球外圈的 HUD 科技环 =====
     let ring_r = unit * 0.955;
@@ -450,17 +468,25 @@ fn apply_glitch(canvas: &mut Canvas, anim: &Anim) {
     let strength = ((anim.beat - 0.48) / 0.52).clamp(0.0, 1.0);
     let step = (anim.clock * 26.0) as u32;
     let black = Rgb::new(0, 0, 0);
+    // 瞳孔所在的中央行带不参与错位，保证瞳孔本身不会左右乱跳
+    let cy = canvas.h as f32 * 0.5;
+    let unit = canvas.w.min(canvas.h) as f32 * 0.45;
+    let guard = anim.pupil_r * unit + 3.0;
     for k in 0..3u32 {
         let h1 = hash01(step.wrapping_mul(2654435761).wrapping_add(k * 97 + 11));
         let h2 = hash01(step.wrapping_mul(2246822519).wrapping_add(k * 53 + 7));
         let h3 = hash01(step.wrapping_mul(3266489917).wrapping_add(k * 31 + 3));
         let y0 = (h1 * canvas.h as f32) as usize;
         let rows = 2 + (h2 * 4.0) as usize;
+        let y1 = (y0 + rows).min(canvas.h);
+        if y0 as f32 <= cy + guard && y1 as f32 >= cy - guard {
+            continue;
+        }
         let shift = (((h3 * 2.0 - 1.0) * strength * 12.0).round() as i32).clamp(-12, 12);
         if shift == 0 {
             continue;
         }
-        for y in y0..(y0 + rows).min(canvas.h) {
+        for y in y0..y1 {
             let start = y * canvas.w;
             let row = &mut canvas.px[start..start + canvas.w];
             if shift > 0 {
@@ -506,7 +532,7 @@ fn draw_hud(
     if left_room >= 24.0 {
         let x = 3usize;
         let bass = anim.bass * 100.0;
-        let pupil_pct = (0.32 - anim.bass * 0.05) * 100.0;
+        let pupil_pct = anim.pupil_r * 100.0;
         let sync = if !snap.capturing {
             ("CONNECTING", dim)
         } else if anim.paused {
@@ -648,7 +674,7 @@ fn draw_frame(
     // 标题 / 版本
     let title = " PHOSPHOR // 赛博之眼 ";
     put_at(&mut buf, 3, 0, &format!("{}{}", fg(accent), title));
-    let ver = format!(" v{} ", env!("CARGO_PKG_VERSION"));
+    let ver = format!(" v{} ", crate::version::APP_VERSION);
     let ver_w = display_width(&ver);
     let ver_x = cols.saturating_sub(ver_w + 2);
     if ver_x > 3 + display_width(title) + 1 {
@@ -751,7 +777,7 @@ fn draw_frame(
         (bass * 100.0).clamp(0.0, 999.0),
         energy_bar,
         (energy * 100.0).clamp(0.0, 999.0),
-        (PUPIL * (1.0 - anim.bass * 0.17)) * 100.0
+        anim.pupil_r * 100.0
     );
     let meter_shown = truncate_width(&meter, inner_w.saturating_sub(2));
     let mut styled_meter = String::new();
@@ -877,6 +903,62 @@ mod tests {
         beat_anim.beat = 0.95;
         apply_glitch(&mut quiet, &beat_anim);
         assert_eq!(quiet.px.len(), 200 * 120);
+    }
+
+    #[test]
+    fn pupil_radius_only_breathes_slowly() {
+        let mut anim = Anim::new();
+        let mut prev = anim.pupil_r;
+        let mut max_step = 0.0f32;
+        let mut beats = 0usize;
+        let dt = 1.0 / 30.0;
+        for i in 0..240 {
+            // 模拟底鼓：每帧低音在极响/极静之间剧烈跳变
+            let mut snap = AudioSnapshot::default();
+            snap.capturing = true;
+            snap.fine = [if i % 2 == 0 { 0.95 } else { 0.05 }; FINE_BANDS];
+            anim.tick(&snap, dt);
+            if anim.since_beat == 0.0 {
+                beats += 1;
+            }
+            let step = (anim.pupil_r - prev).abs();
+            max_step = max_step.max(step);
+            prev = anim.pupil_r;
+            assert!((PUPIL_MIN..=PUPIL_MAX).contains(&anim.pupil_r));
+        }
+        assert!(max_step < 0.004, "pupil jumped {max_step} in one frame");
+        assert!(beats <= 13, "beat triggered too often: {beats}");
+    }
+
+    #[test]
+    fn glitch_never_shifts_pupil_rows() {
+        let mut canvas = Canvas::new(200, 120);
+        for y in 0..canvas.h {
+            for x in 0..canvas.w {
+                canvas.px[y * canvas.w + x] =
+                    Rgb::new((x * 7 % 256) as u8, (y * 5 % 256) as u8, 120);
+            }
+        }
+        let original = canvas.px.clone();
+        let cy = canvas.h as f32 * 0.5;
+        let unit = canvas.w.min(canvas.h) as f32 * 0.45;
+        let guard = PUPIL * unit + 3.0;
+        let mut anim = Anim::new();
+        for i in 0..64 {
+            anim.clock = i as f32 / 12.0;
+            anim.beat = 0.95;
+            apply_glitch(&mut canvas, &anim);
+        }
+        assert_ne!(canvas.px, original, "glitch should still affect outer bands");
+        for y in 0..canvas.h {
+            if y as f32 >= cy - guard && (y as f32) < cy + guard {
+                assert_eq!(
+                    &canvas.px[y * canvas.w..(y + 1) * canvas.w],
+                    &original[y * canvas.w..(y + 1) * canvas.w],
+                    "row {y} crossing pupil should not be shifted"
+                );
+            }
+        }
     }
 
     #[test]

@@ -1,0 +1,442 @@
+//! 菜单浮层提示：居中模态弹窗 + 右下角自动消失的小提示（Toast）。
+//! 所有内容都画进主菜单的同一帧缓冲里，避免额外刷新造成闪烁。
+
+use std::collections::VecDeque;
+use std::io;
+
+use crossterm::cursor::MoveTo;
+use crossterm::queue;
+use crossterm::style::Print;
+
+use crate::color::{self, gradient_cycle, Palette, Rgb};
+use crate::ui::{display_width, pad_right, scale, truncate_width, wrap_rows};
+
+const MAX_TOASTS: usize = 3;
+const TOAST_TTL: f32 = 4.5;
+const TOAST_ROWS: usize = 3;
+const TOAST_SLOT: usize = 4;
+const CARD_BG: Rgb = Rgb::new(9, 11, 20);
+const INK: Rgb = Rgb::new(240, 244, 252);
+const DIM_INK: Rgb = Rgb::new(150, 156, 176);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoticeKind {
+    Info,
+    Success,
+    Warn,
+    Error,
+    Reward,
+}
+
+impl NoticeKind {
+    pub(super) fn icon(self) -> &'static str {
+        match self {
+            NoticeKind::Info => "◆",
+            NoticeKind::Success => "✓",
+            NoticeKind::Warn => "▲",
+            NoticeKind::Error => "✕",
+            NoticeKind::Reward => "✦",
+        }
+    }
+
+    fn tint(self, palette: &Palette) -> Rgb {
+        match self {
+            NoticeKind::Info => palette
+                .stops
+                .last()
+                .copied()
+                .unwrap_or(Rgb::new(210, 230, 255)),
+            NoticeKind::Success => Rgb::new(110, 240, 170),
+            NoticeKind::Warn => Rgb::new(255, 205, 110),
+            NoticeKind::Error => Rgb::new(255, 105, 125),
+            NoticeKind::Reward => Rgb::new(255, 224, 130),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Toast {
+    pub title: String,
+    pub message: String,
+    pub kind: NoticeKind,
+    pub created: f32,
+    pub ttl: f32,
+}
+
+pub(super) struct ToastCenter {
+    items: VecDeque<Toast>,
+}
+
+impl ToastCenter {
+    pub(super) fn new() -> Self {
+        Self {
+            items: VecDeque::new(),
+        }
+    }
+
+    pub(super) fn push(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+        kind: NoticeKind,
+        now: f32,
+    ) {
+        let clean = |s: String| s.replace(['\n', '\r'], " ");
+        while self.items.len() >= MAX_TOASTS {
+            self.items.pop_front();
+        }
+        self.items.push_back(Toast {
+            title: clean(title.into()),
+            message: clean(message.into()),
+            kind,
+            created: now,
+            ttl: TOAST_TTL,
+        });
+    }
+
+    pub(super) fn prune(&mut self, now: f32) {
+        self.items
+            .retain(|t| now - t.created < t.ttl && now >= t.created - 0.25);
+    }
+
+    pub(super) fn active(&self, now: f32) -> Vec<&Toast> {
+        self.items
+            .iter()
+            .filter(|t| now - t.created >= 0.0 && now - t.created < t.ttl)
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.items.len()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Popup {
+    pub title: String,
+    pub lines: Vec<String>,
+    pub kind: NoticeKind,
+    pub created: f32,
+}
+
+impl Popup {
+    pub(super) fn new(
+        title: impl Into<String>,
+        lines: Vec<String>,
+        kind: NoticeKind,
+        now: f32,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            lines,
+            kind,
+            created: now,
+        }
+    }
+}
+
+fn gradient_cells(len: usize, ch: char, stops: &[Rgb], phase: f32, bg: Rgb) -> String {
+    if len == 0 {
+        return String::new();
+    }
+    let denom = len.max(1) as f32;
+    let mut out = String::with_capacity(len * 32);
+    out.push_str(&format!("\x1b[48;2;{};{};{}m", bg.r, bg.g, bg.b));
+    for x in 0..len {
+        let c = gradient_cycle(stops, phase + x as f32 / denom * 0.65);
+        out.push_str(&format!("\x1b[38;2;{};{};{}m{}", c.r, c.g, c.b, ch));
+    }
+    out.push_str("\x1b[0m");
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_toast(
+    buf: &mut Vec<u8>,
+    palette: &Palette,
+    toast: &Toast,
+    now: f32,
+    x: usize,
+    top: usize,
+    w: usize,
+) -> io::Result<()> {
+    let phase = now * 0.06;
+    let edge = gradient_cycle(palette.stops, phase + 0.15);
+    let tint = toast.kind.tint(palette);
+
+    // 顶边：╭─ ✦ 标题 ─────╮
+    let label = truncate_width(
+        &format!(" {} {} ", toast.kind.icon(), toast.title),
+        w.saturating_sub(4),
+    );
+    let label_w = display_width(&label);
+    let fill = w.saturating_sub(3 + label_w);
+    let mut top_line = String::new();
+    top_line.push_str(&color::paint_on("╭", edge, CARD_BG));
+    top_line.push_str(&color::paint_on("─", edge, CARD_BG));
+    top_line.push_str(&color::paint_on(&label, tint, CARD_BG));
+    top_line.push_str(&gradient_cells(fill, '─', palette.stops, phase + 0.22, CARD_BG));
+    top_line.push_str(&color::paint_on("╮", edge, CARD_BG));
+    queue!(buf, MoveTo(x as u16, top as u16), Print(top_line))?;
+
+    // 内容：│ 消息 ... │
+    let inner = w.saturating_sub(2);
+    let msg = truncate_width(&toast.message, inner.saturating_sub(2));
+    let body = pad_right(&format!(" {msg} "), inner);
+    let mut row = String::new();
+    row.push_str(&color::paint_on("│", edge, CARD_BG));
+    row.push_str(&color::paint_on(&body, INK, CARD_BG));
+    row.push_str(&color::paint_on("│", edge, CARD_BG));
+    queue!(buf, MoveTo(x as u16, top as u16 + 1), Print(row))?;
+
+    // 底边同时是倒计时进度条：剩余时间越少，亮色 ━ 越短
+    let age = (now - toast.created).max(0.0);
+    let frac = (1.0 - age / toast.ttl.max(0.1)).clamp(0.0, 1.0);
+    let filled = ((inner as f32) * frac).round() as usize;
+    let rest = inner.saturating_sub(filled);
+    let mut bottom = String::new();
+    bottom.push_str(&color::paint_on("╰", edge, CARD_BG));
+    if filled > 0 {
+        bottom.push_str(&gradient_cells(
+            filled,
+            '━',
+            palette.stops,
+            phase + 0.3,
+            CARD_BG,
+        ));
+    }
+    if rest > 0 {
+        bottom.push_str(&color::paint_on(
+            &"─".repeat(rest),
+            scale(edge, 0.38),
+            CARD_BG,
+        ));
+    }
+    bottom.push_str(&color::paint_on("╯", edge, CARD_BG));
+    queue!(buf, MoveTo(x as u16, top as u16 + 2), Print(bottom))?;
+    Ok(())
+}
+
+fn centered_footer(inner_w: usize, hint: &str) -> String {
+    let hint = truncate_width(hint, inner_w.saturating_sub(2));
+    let hint_w = display_width(&hint);
+    let pad_space = inner_w.saturating_sub(2).saturating_sub(hint_w);
+    let left = pad_space / 2;
+    let right = pad_space - left;
+    format!(" {}{}{} ", " ".repeat(left), hint, " ".repeat(right))
+}
+
+fn draw_popup(
+    buf: &mut Vec<u8>,
+    palette: &Palette,
+    popup: &Popup,
+    now: f32,
+    cols: usize,
+    rows: usize,
+) -> io::Result<()> {
+    let max_w = cols.saturating_sub(8).min(68);
+    if max_w < 26 || rows < 10 {
+        return Ok(());
+    }
+    let widest = popup
+        .lines
+        .iter()
+        .map(|l| display_width(l))
+        .max()
+        .unwrap_or(0)
+        .max(display_width(&popup.title) + 4);
+    let w = (widest + 6).max(32).min(68).min(max_w);
+    let content_w = w.saturating_sub(4);
+
+    let mut content: Vec<String> = Vec::new();
+    for line in &popup.lines {
+        if line.trim().is_empty() {
+            content.push(String::new());
+        } else {
+            content.extend(wrap_rows(line, content_w, 24));
+        }
+    }
+    let max_lines = rows.saturating_sub(6).max(1);
+    if content.len() > max_lines {
+        content.truncate(max_lines);
+        if let Some(last) = content.last_mut() {
+            *last = format!("{}…", truncate_width(last, content_w.saturating_sub(1)));
+        }
+    }
+    let h = content.len() + 4;
+    let x = cols.saturating_sub(w) / 2;
+    let y = rows.saturating_sub(h) / 2;
+    let age = (now - popup.created).max(0.0);
+    let phase = 0.18 + age * 0.08;
+    let edge = gradient_cycle(palette.stops, phase + 0.2);
+    let tint = popup.kind.tint(palette);
+
+    // 顶边：╔═ ✦ 标题 ═══════╗
+    let label = truncate_width(
+        &format!(" {} {} ", popup.kind.icon(), popup.title),
+        w.saturating_sub(5),
+    );
+    let label_w = display_width(&label);
+    let fill = w.saturating_sub(3 + label_w);
+    let mut top = String::new();
+    top.push_str(&color::paint_on("╔", edge, CARD_BG));
+    top.push_str(&color::paint_on("═", edge, CARD_BG));
+    top.push_str(&color::paint_on(&label, tint, CARD_BG));
+    top.push_str(&gradient_cells(fill, '═', palette.stops, phase + 0.3, CARD_BG));
+    top.push_str(&color::paint_on("╗", edge, CARD_BG));
+    queue!(buf, MoveTo(x as u16, y as u16), Print(top))?;
+
+    // 正文
+    for (i, line) in content.iter().enumerate() {
+        let padded = pad_right(&truncate_width(line, content_w), content_w);
+        let mut row = String::new();
+        row.push_str(&color::paint_on("║", edge, CARD_BG));
+        row.push_str(&color::paint_on(
+            &format!(" {padded} "),
+            INK,
+            CARD_BG,
+        ));
+        row.push_str(&color::paint_on("║", edge, CARD_BG));
+        queue!(
+            buf,
+            MoveTo(x as u16, y as u16 + 1 + i as u16),
+            Print(row)
+        )?;
+    }
+
+    // 分隔线
+    let sep_y = y as u16 + 1 + content.len() as u16;
+    let mut sep = String::new();
+    sep.push_str(&color::paint_on("╟", edge, CARD_BG));
+    sep.push_str(&gradient_cells(w.saturating_sub(2), '─', palette.stops, phase + 0.5, CARD_BG));
+    sep.push_str(&color::paint_on("╢", edge, CARD_BG));
+    queue!(buf, MoveTo(x as u16, sep_y), Print(sep))?;
+
+    // 底部操作提示（宽度必须等于两竖边之间的 inner_w = w - 2）
+    let footer_body = centered_footer(w.saturating_sub(2), "Enter / Esc 关闭");
+    let mut footer = String::new();
+    footer.push_str(&color::paint_on("║", edge, CARD_BG));
+    footer.push_str(&color::paint_on(&footer_body, DIM_INK, CARD_BG));
+    footer.push_str(&color::paint_on("║", edge, CARD_BG));
+    queue!(
+        buf,
+        MoveTo(x as u16, sep_y + 1),
+        Print(footer)
+    )?;
+
+    // 底边
+    let mut bottom = String::new();
+    bottom.push_str(&color::paint_on("╚", edge, CARD_BG));
+    bottom.push_str(&gradient_cells(w.saturating_sub(2), '═', palette.stops, phase + 0.7, CARD_BG));
+    bottom.push_str(&color::paint_on("╝", edge, CARD_BG));
+    queue!(
+        buf,
+        MoveTo(x as u16, sep_y + 2),
+        Print(bottom)
+    )?;
+    Ok(())
+}
+
+/// 把右下角 Toast 与居中弹窗画到当前帧缓冲的顶层（在 EndSynchronizedUpdate 之前调用）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_overlays(
+    buf: &mut Vec<u8>,
+    cols: usize,
+    rows: usize,
+    footer_rule_y: usize,
+    palette: &Palette,
+    now: f32,
+    toasts: &ToastCenter,
+    popup: Option<&Popup>,
+) -> io::Result<()> {
+    let max_w = cols.saturating_sub(10).min(48);
+    if max_w >= 24 && footer_rule_y >= 8 {
+        let active = toasts.active(now);
+        let bottom_limit = footer_rule_y.saturating_sub(1);
+        for (slot, toast) in active.iter().rev().take(MAX_TOASTS).enumerate() {
+            let offset = slot * TOAST_SLOT;
+            if bottom_limit < 6 + offset + (TOAST_ROWS - 1) {
+                break;
+            }
+            let top = bottom_limit - offset - (TOAST_ROWS - 1);
+            let min_w = 26.min(max_w);
+            let want = display_width(&toast.title)
+                .max(display_width(&toast.message))
+                .saturating_add(8);
+            let w = want.clamp(min_w, max_w);
+            let x = cols.saturating_sub(4 + w);
+            draw_toast(buf, palette, toast, now, x, top, w)?;
+        }
+    }
+    if let Some(popup) = popup {
+        draw_popup(buf, palette, popup, now, cols, rows)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::color::PALETTES;
+
+    #[test]
+    fn toast_center_caps_stack_and_prunes_expired() {
+        let mut center = ToastCenter::new();
+        for i in 0..5 {
+            center.push(
+                format!("标题{i}"),
+                format!("内容{i}"),
+                NoticeKind::Info,
+                i as f32 * 0.1,
+            );
+        }
+        assert_eq!(center.len(), MAX_TOASTS);
+        assert_eq!(center.active(0.45).len(), 3);
+        center.prune(10.0);
+        assert_eq!(center.len(), 0);
+        assert!(center.active(10.0).is_empty());
+    }
+
+    #[test]
+    fn overlays_render_toast_and_popup_text() {
+        let palette = &PALETTES[0];
+        let mut toasts = ToastCenter::new();
+        toasts.push("成就解锁", "模块探索者", NoticeKind::Reward, 0.0);
+        let popup = Popup::new(
+            "发现新版本 v0.3.0.0.0001",
+            vec!["修复了一些问题".into(), "按 U 下载更新".into()],
+            NoticeKind::Info,
+            0.0,
+        );
+        let mut buf = Vec::new();
+        draw_overlays(&mut buf, 100, 30, 27, palette, 0.4, &toasts, Some(&popup)).unwrap();
+        let text = String::from_utf8_lossy(&buf);
+        assert!(text.contains("成就解锁"));
+        assert!(text.contains("模块探索者"));
+        assert!(text.contains("发现新版本 v0.3.0.0.0001"));
+        assert!(text.contains("按 U 下载更新"));
+        assert!(text.contains("Enter / Esc 关闭"));
+        // 弹窗边框与 Toast 边框都出现了
+        assert!(text.contains('╔') && text.contains('╚'));
+        assert!(text.contains('╭') && text.contains('╰'));
+    }
+
+    #[test]
+    fn popup_footer_matches_frame_inner_width() {
+        for w in [26usize, 32, 44, 68] {
+            let body = centered_footer(w - 2, "Enter / Esc 关闭");
+            assert_eq!(display_width(&body), w - 2, "footer width mismatch for box width {w}");
+        }
+    }
+
+    #[test]
+    fn tiny_overlay_skips_gracefully() {
+        let palette = &PALETTES[1];
+        let toasts = ToastCenter::new();
+        let popup = Popup::new("标题", vec!["内容".into()], NoticeKind::Info, 0.0);
+        let mut buf = Vec::new();
+        draw_overlays(&mut buf, 30, 8, 5, palette, 0.0, &toasts, Some(&popup)).unwrap();
+        assert!(buf.is_empty());
+    }
+}

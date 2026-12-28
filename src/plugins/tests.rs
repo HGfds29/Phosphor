@@ -20,9 +20,27 @@ use super::registry::{Registry, builtin_categories};
     fn default_example_parses_without_errors() {
         let r = Registry::from_sources(vec![("example.json".into(), DEFAULT_EXAMPLE.into())]);
         assert!(r.errors.is_empty(), "errors = {:?}", r.errors);
-        assert!(r.categories.iter().any(|c| c.name == "插件"));
+        assert!(r.categories.iter().any(|c| c.name == "帮助与示例"));
         assert_eq!(r.hotkeys.len(), 1);
         assert_eq!(r.hotkeys[0].key, "f2");
+    }
+
+    #[test]
+    fn builtin_categories_are_clean_and_cover_all_modules() {
+        let cats = builtin_categories();
+        let names: Vec<&str> = cats.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["视觉特效", "模拟互动", "实用工具", "外观设置", "在线服务"]);
+        let mut ids = std::collections::HashSet::new();
+        let mut total = 0;
+        for cat in &cats {
+            assert!(!cat.items.is_empty(), "分类 {} 不应为空", cat.name);
+            for item in &cat.items {
+                total += 1;
+                let id = item.id.as_deref().unwrap();
+                assert!(ids.insert(id.to_string()), "内置条目 id 重复：{id}");
+            }
+        }
+        assert_eq!(total, 21);
     }
 
     #[test]
@@ -43,7 +61,7 @@ use super::registry::{Registry, builtin_categories};
                 { "category": "工具", "name": "打开网页", "action": { "type": "url", "url": "https://example.com" } },
                 { "category": "工具", "name": "命令", "action": { "type": "command", "command": "echo hi" } },
                 { "category": "工具", "name": "频谱", "action": { "type": "builtin", "module": "music_spectrum" } },
-                { "category": "音频", "name": "3D 快捷方式", "action": { "type": "builtin", "module": "render3d" } }
+                { "category": "视觉特效", "name": "3D 快捷方式", "action": { "type": "builtin", "module": "render3d" } }
             ],
             "hotkeys": [
                 { "key": "F2", "name": "测试", "action": { "type": "command", "command": "echo hk" } }
@@ -53,8 +71,8 @@ use super::registry::{Registry, builtin_categories};
         let tools = r.categories.iter().find(|c| c.name == "工具").unwrap();
         assert_eq!(tools.items.len(), 4);
         assert_eq!(tools.items[0].action.badge(), " 阅读 ");
-        assert_eq!(r.categories[0].name, "音频");
-        assert_eq!(r.categories[0].items.len(), 2);
+        assert_eq!(r.categories[0].name, "视觉特效");
+        assert_eq!(r.categories[0].items.len(), 10);
         assert_eq!(r.title(), "NIGHT CITY");
         assert_eq!(r.tagline(), "Wake up, samurai");
         assert_eq!(r.menu_title(), "快捷入口");

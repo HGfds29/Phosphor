@@ -13,10 +13,27 @@ use crate::plugins::{MenuCategory, Registry};
 use crate::smtc::NowPlaying;
 use crate::ui::{display_width, draw_too_small, pad_right, queue_clear_screen, scale, truncate_width};
 
+use super::notify::{Popup, ToastCenter, draw_overlays};
 use super::state::Row;
 use super::widgets::{
     ambient_row, bar_line, bars_plain, draw_side_rails, marquee_window, paint_bar, panel_rule,
 };
+
+/// 菜单可视窗口的起始行：选中项下方预留 LOOKAHEAD 行，提前滚动提示后面还有内容
+const MENU_LOOKAHEAD: usize = 2;
+
+pub(super) fn menu_window_start(selected: usize, total: usize, capacity: usize) -> usize {
+    if capacity == 0 || total == 0 {
+        return 0;
+    }
+    let lookahead = MENU_LOOKAHEAD.min(capacity.saturating_sub(1));
+    let max_first = total.saturating_sub(capacity);
+    selected
+        .saturating_add(lookahead + 1)
+        .saturating_sub(capacity)
+        .min(max_first)
+        .min(selected)
+}
 
 pub(super) fn draw(
     out: &mut impl Write,
@@ -39,6 +56,8 @@ pub(super) fn draw(
     tty_rows: usize,
     force_clear: bool,
     update_ready: bool,
+    toasts: &ToastCenter,
+    popup: Option<&Popup>,
 ) -> io::Result<()> {
     const MIN_COLS: usize = 44;
     const MIN_ROWS: usize = 16;
@@ -129,7 +148,7 @@ pub(super) fn draw(
         truncate_width(registry.title(), cols.saturating_sub(15).max(1))
     );
     queue!(buf, MoveTo(3, 0), Print(color::paint(&title_text, accent)))?;
-    let ver = format!(" v{} ", env!("CARGO_PKG_VERSION"));
+    let ver = format!(" v{} ", crate::version::APP_VERSION);
     let ver_x = cols_u.saturating_sub(ver.chars().count() as u16 + 2);
     queue!(buf, MoveTo(ver_x, 0), Print(color::paint(&ver, mid)))?;
 
@@ -269,7 +288,12 @@ pub(super) fn draw(
     let pulse = (0.82 + 0.10 * (time * 3.4).sin().abs() + 0.08 * energy).clamp(0.78, 1.0);
     let footer_rule_y = rows_u.saturating_sub(3);
 
-    for (idx, row) in rows.iter().enumerate() {
+    // 行数超过可见高度时提前滚动：选中项下方保留少量行，让用户知道下面还有内容
+    let menu_top = y;
+    let menu_capacity = footer_rule_y.saturating_sub(menu_top) as usize;
+    let first_row = menu_window_start(selected, rows.len(), menu_capacity);
+
+    for (idx, row) in rows.iter().enumerate().skip(first_row) {
         if y >= footer_rule_y {
             break;
         }
@@ -468,9 +492,7 @@ pub(super) fn draw(
             ("←", "收起"),
             ("C", "配色"),
         ];
-        if !registry.hotkeys.is_empty() {
-            hints.push(("?", "插件热键"));
-        }
+        hints.push(("?", "帮助"));
         if update_ready {
             hints.push(("U", "下载更新"));
         }
@@ -492,8 +514,8 @@ pub(super) fn draw(
             w += display_width(label);
         }
         if w > inner_w {
-            // 窄窗口放不下带色块的完整提示：退回紧凑纯文本并裁到可见宽度
-            let plain = truncate_width(" ↑↓ 移动  Enter 进入  ← 收起  C 配色  Q 退出", inner_w);
+            // 窄窗口放不下带色块的完整提示：退回紧凑纯文本并裁到可见宽度（优先保住退出提示）
+            let plain = truncate_width(" ↑↓ 移动  Enter 进入  C 配色  Q 退出", inner_w);
             let pw = display_width(&plain);
             (color::paint(&plain, dim), pw)
         } else {
@@ -528,6 +550,17 @@ pub(super) fn draw(
         }
         queue!(buf, Print(" ".repeat(gap)), Print(right))?;
     }
+
+    draw_overlays(
+        &mut buf,
+        cols,
+        tty_rows,
+        footer_rule_y as usize,
+        palette,
+        time,
+        toasts,
+        popup,
+    )?;
 
     queue!(buf, EndSynchronizedUpdate)?;
 

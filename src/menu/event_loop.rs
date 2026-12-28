@@ -6,8 +6,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 
+use crate::achievements::{Achievements, BadgeDef, Flag};
 use crate::audio;
 use crate::color::{self, Palette};
+use crate::github::{self, UpdateInfo};
 use crate::lyrics::{self, LyricTrack};
 use crate::netease::{self, LocalTrackInfo};
 use crate::netease_cdp::{self, CdpProgress};
@@ -15,22 +17,150 @@ use crate::playback::{
     fallback_clock_position, fmt_offset, initial_net_clock_ms, is_netease_app, track_title_matches,
     CdpTracker, LyricState, PlaybackClock,
 };
-use crate::plugins::{Action, Registry};
-use crate::server::{self, Account, ServerConfig, UpdateInfo};
+use crate::plugins::{Action, BuiltinModule, Registry};
+use crate::server::{self, Account, ServerConfig};
 use crate::smtc::{self, NowPlaying};
 use crate::ui::terminal_cols_rows;
 
 use super::actions::{execute_action, handle_online_action};
 use super::login_view::draw_login_screen;
 use super::main_view::draw;
+use super::notify::{NoticeKind, Popup, ToastCenter};
 use super::picker_view::draw_palette_picker;
 use super::state::*;
+
+fn builtin_module_id(m: BuiltinModule) -> &'static str {
+    match m {
+        BuiltinModule::MusicSpectrum => "music_spectrum",
+        BuiltinModule::Render3d => "render3d",
+        BuiltinModule::FallingSand => "falling_sand",
+        BuiltinModule::Hyperdrive => "hyperdrive",
+        BuiltinModule::CyberEye => "cyber_eye",
+        BuiltinModule::SysMonitor => "sysmon",
+        BuiltinModule::MatrixRain => "matrix_rain",
+        BuiltinModule::Clock => "clock",
+        BuiltinModule::Wireframe => "wireframe",
+        BuiltinModule::CodeStream => "code_stream",
+        BuiltinModule::NeonCity => "neon_city",
+        BuiltinModule::Lenia => "lenia",
+        BuiltinModule::ImageArt => "image_art",
+        BuiltinModule::SplitView => "split_view",
+        BuiltinModule::Screensaver => "screensaver",
+    }
+}
+
+fn append_badges(
+    status: &mut String,
+    badges: Vec<&'static BadgeDef>,
+    toasts: &mut ToastCenter,
+    now: f32,
+) {
+    if badges.is_empty() {
+        return;
+    }
+    let names = badges
+        .iter()
+        .map(|b| b.name)
+        .collect::<Vec<_>>()
+        .join("、");
+    toasts.push(
+        "成就解锁",
+        format!("{names} · 可在「外观设置 → 成就与彩蛋」查看"),
+        NoticeKind::Reward,
+        now,
+    );
+    if status.is_empty() {
+        *status = format!("成就解锁：{names}");
+    } else {
+        status.push_str(&format!(" · 成就解锁：{names}"));
+    }
+}
+
+/// 记录一次内置模块运行及对应彩蛋解锁
+fn record_action_achievements(
+    ach: &mut Achievements,
+    action: &Action,
+    status: &mut String,
+    toasts: &mut ToastCenter,
+    now: f32,
+) {
+    let Action::Builtin(m) = action else {
+        return;
+    };
+    let mut newly = ach.record_module(builtin_module_id(*m));
+    match m {
+        BuiltinModule::Screensaver => newly.extend(ach.unlock_flag(Flag::Screensaver)),
+        BuiltinModule::SplitView => newly.extend(ach.unlock_flag(Flag::SplitView)),
+        _ => {}
+    }
+    append_badges(status, newly, toasts, now);
+}
+
+fn konami_step(step: &mut usize, code: KeyCode) -> bool {
+    const SEQ: [KeyCode; 10] = [
+        KeyCode::Up,
+        KeyCode::Up,
+        KeyCode::Down,
+        KeyCode::Down,
+        KeyCode::Left,
+        KeyCode::Right,
+        KeyCode::Left,
+        KeyCode::Right,
+        KeyCode::Char('b'),
+        KeyCode::Char('a'),
+    ];
+    let norm = |c: KeyCode| match c {
+        KeyCode::Char(ch) => KeyCode::Char(ch.to_ascii_lowercase()),
+        other => other,
+    };
+    let c = norm(code);
+    if c == SEQ[*step] {
+        *step += 1;
+        if *step == SEQ.len() {
+            *step = 0;
+            return true;
+        }
+    } else {
+        *step = if c == SEQ[0] { 1 } else { 0 };
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_plugin_center(
+    out: &mut impl Write,
+    palette: &'static Palette,
+    registry: &mut Registry,
+    expanded: &mut Vec<bool>,
+    selected: &mut usize,
+    status: &mut String,
+) -> io::Result<()> {
+    // 临时释放当前注册表，卸载已加载 DLL，避免 Windows 文件占用导致无法安装/卸载
+    let old = std::mem::replace(registry, Registry::empty());
+    drop(old);
+    let result = crate::modules::plugin_center::run(out, palette);
+    // 无论成功与否都重新加载，让刚安装/卸载的插件立即生效
+    *registry = Registry::load();
+    *expanded = vec![false; registry.categories.len()];
+    *selected = 0;
+    let changed = result?;
+    *status = if changed {
+        "插件已更新，菜单已重新加载".to_string()
+    } else {
+        registry
+            .errors
+            .first()
+            .map(|e| format!("插件中心已返回，有配置错误：{e}"))
+            .unwrap_or_else(|| "已返回主菜单".to_string())
+    };
+    Ok(())
+}
 
 pub(super) fn event_loop(
     out: &mut impl Write,
     banner: &str,
     palette: &'static Palette,
-    registry: &Registry,
+    mut registry: Registry,
 ) -> io::Result<()> {
     let start = Instant::now();
     // 当前生效配色：可在主菜单里手动切换，也会在「跟随封面」模式下随网易云封面自动变化
@@ -44,17 +174,53 @@ pub(super) fn event_loop(
     // 下一帧必须先 Clear 再画，否则没写到的单元格会残留错位字符。
     let mut viewport = terminal_cols_rows()?;
     let mut force_clear = true;
-    let cats = &registry.categories;
-    let mut expanded = vec![false; cats.len()];
+    let mut expanded = vec![false; registry.categories.len()];
     let mut selected = 0usize;
-    let mut status = if registry.errors.is_empty() {
-        String::new()
-    } else {
+    let (today_month, today_day) = crate::modules::clock::local_month_day();
+    let seasonal_active = color::seasonal_palette_for(today_month, today_day)
+        .filter(|sp| sp.name == palette.name)
+        .map(|sp| sp.name);
+    let mut status = if !registry.errors.is_empty() {
         format!(
             "有 {} 处插件配置错误，详见 Config/plugins/errors.log",
             registry.errors.len()
         )
+    } else if let Some(name) = seasonal_active {
+        format!("今日限定配色「{name}」已自动启用 · 按 C 可切换")
+    } else {
+        String::new()
     };
+    let mut ach = Achievements::load();
+    let mut toasts = ToastCenter::new();
+    let mut popup: Option<Popup> = if registry.errors.is_empty() {
+        None
+    } else {
+        let mut lines: Vec<String> = registry
+            .errors
+            .iter()
+            .take(8)
+            .map(|e| format!("· {e}"))
+            .collect();
+        if registry.errors.len() > 8 {
+            lines.push(format!("… 还有 {} 条，详见 Config/plugins/errors.log", registry.errors.len() - 8));
+        }
+        Some(Popup::new(
+            "插件配置错误",
+            lines,
+            NoticeKind::Error,
+            0.0,
+        ))
+    };
+    if let Some(name) = seasonal_active {
+        toasts.push(
+            "今日限定配色",
+            format!("「{name}」已自动启用 · 按 C 可切换"),
+            NoticeKind::Info,
+            0.0,
+        );
+    }
+    let mut last_input = Instant::now();
+    let mut konami_pos = 0usize;
 
     // SMTC 后台轮询当前系统播放的媒体，主循环只非阻塞地取最新快照
     let smtc = smtc::Poller::start();
@@ -94,7 +260,7 @@ pub(super) fn event_loop(
     let mut login_seq: u64 = 0;
     let (auth_tx, auth_rx) = mpsc::channel::<AuthOutcome>();
     let (download_tx, download_rx) = mpsc::channel::<DownloadOutcome>();
-    let (check_tx, check_rx) = mpsc::channel::<Result<server::UpdateCheck, server::ServerError>>();
+    let (check_tx, check_rx) = mpsc::channel::<Result<github::UpdateCheck, github::GitHubError>>();
     let mut checking_update = false;
     let mut downloading_version: Option<String> = None;
     let mut pending_update: Option<UpdateInfo> = None;
@@ -106,10 +272,15 @@ pub(super) fn event_loop(
             viewport = actual;
             force_clear = true;
         }
-        let rows = visible_rows(cats, &expanded);
-        if selected >= rows.len() {
-            selected = rows.len() - 1;
+        if expanded.len() != registry.categories.len() {
+            expanded.resize(registry.categories.len(), false);
         }
+        let rows = visible_rows(&registry.categories, &expanded);
+        if selected >= rows.len() {
+            selected = rows.len().saturating_sub(1);
+        }
+        let draw_time = start.elapsed().as_secs_f32();
+        toasts.prune(draw_time);
         if let Some(update) = smtc.poll() {
             let new_key = update
                 .as_ref()
@@ -416,16 +587,12 @@ pub(super) fn event_loop(
                         Ok(()) => format!("登录成功：{name}"),
                         Err(e) => format!("登录成功：{name}，但保存登录状态失败：{e}"),
                     };
-                    if dialog.next_check_update {
-                        if let Some(acct) = account.as_ref() {
-                            if spawn_update_check(acct, &check_tx) {
-                                checking_update = true;
-                                status = format!("已登录 {name} · 正在检查更新…");
-                            } else {
-                                status = "无法启动更新检查线程".to_string();
-                            }
-                        }
-                    }
+                    toasts.push(
+                        "登录成功",
+                        format!("欢迎回来，{name}"),
+                        NoticeKind::Success,
+                        start.elapsed().as_secs_f32(),
+                    );
                 }
                 Err(msg) => {
                     let mut dialog = dialog;
@@ -442,7 +609,6 @@ pub(super) fn event_loop(
                 Ok(check) => {
                     if check.update_available {
                         if let Some(info) = check.latest {
-                            let extra = if info.mandatory { " · 强制更新" } else { "" };
                             let note = info.notes.lines().next().unwrap_or("").trim();
                             let note: String = if note.chars().count() > 24 {
                                 format!("{}…", note.chars().take(24).collect::<String>())
@@ -455,39 +621,116 @@ pub(super) fn event_loop(
                                 format!(" · {note}")
                             };
                             status = format!(
-                                "发现新版本 v{}{}（{} 字节）{} · 按 U 下载更新",
-                                info.version, extra, info.size, note_part
+                                "发现新版本 v{}（{} 字节，GitHub Releases）{} · 按 U 下载更新",
+                                info.version, info.size, note_part
                             );
+                            let mut lines: Vec<String> = info
+                                .notes
+                                .lines()
+                                .map(str::trim)
+                                .filter(|l| !l.is_empty())
+                                .take(6)
+                                .map(str::to_string)
+                                .collect();
+                            if lines.is_empty() {
+                                lines.push("GitHub 上发布了新的 Phosphor 版本".to_string());
+                            }
+                            lines.push(format!(
+                                "文件：{}  ·  {:.1} MB",
+                                info.asset_name,
+                                info.size as f64 / (1024.0 * 1024.0)
+                            ));
+                            lines.push("关闭本提示后按 U 下载更新".to_string());
+                            popup = Some(Popup::new(
+                                format!("发现新版本 v{}", info.version),
+                                lines,
+                                NoticeKind::Warn,
+                                start.elapsed().as_secs_f32(),
+                            ));
                             pending_update = Some(info);
                         }
                     } else {
                         pending_update = None;
-                        status = format!("当前已是最新版本 v{}", check.current);
+                        status = format!(
+                            "当前已是最新版本 v{}（来自 GitHub Releases）",
+                            check.current
+                        );
+                        toasts.push(
+                            "检查更新",
+                            format!("当前已是最新版本 v{}", check.current),
+                            NoticeKind::Success,
+                            start.elapsed().as_secs_f32(),
+                        );
                     }
-                }
-                Err(e) if e.is_unauthorized() => {
-                    account = None;
-                    server::clear_account();
-                    pending_update = None;
-                    status = "登录已过期，请重新登录".to_string();
                 }
                 Err(e) => {
                     status = format!("检查更新失败：{}", e.message);
+                    toasts.push(
+                        "检查更新失败",
+                        e.message,
+                        NoticeKind::Error,
+                        start.elapsed().as_secs_f32(),
+                    );
                 }
             }
         }
         while let Ok(out) = download_rx.try_recv() {
-            downloading_version = None;
-            status = match out.result {
-                Ok(path) => format!(
-                    "更新已下载：{}（关闭 Phosphor 后替换 exe 即可）",
-                    path.display()
-                ),
-                Err(e) => format!("下载更新失败：{e}"),
-            };
+            let saved_version = downloading_version.take();
+            match out.result {
+                Ok(path) => {
+                    status = format!(
+                        "更新已下载：{}（关闭 Phosphor 后替换 exe 即可）",
+                        path.display()
+                    );
+                    let msg = match saved_version {
+                        Some(v) => format!("v{v} 已保存到 Config/updates，替换 exe 生效"),
+                        None => "已保存到 Config/updates，替换 exe 生效".to_string(),
+                    };
+                    toasts.push(
+                        "更新已下载",
+                        msg,
+                        NoticeKind::Success,
+                        start.elapsed().as_secs_f32(),
+                    );
+                }
+                Err(e) => {
+                    status = format!("下载更新失败：{e}");
+                    popup = Some(Popup::new(
+                        "更新下载失败",
+                        vec![e.clone(), "关闭本提示后按 U 重试".to_string()],
+                        NoticeKind::Error,
+                        start.elapsed().as_secs_f32(),
+                    ));
+                }
+            }
         }
 
-        let draw_time = start.elapsed().as_secs_f32();
+        // ===== 闲置 1 分钟自动进入屏保轮播（任意键返回） =====
+        if login_dialog.is_none()
+            && picker.is_none()
+            && popup.is_none()
+            && last_input.elapsed() >= Duration::from_secs(60)
+        {
+            status.clear();
+            let mut newly = ach.record_module("screensaver");
+            newly.extend(ach.unlock_flag(Flag::Screensaver));
+            append_badges(
+                &mut status,
+                newly,
+                &mut toasts,
+                start.elapsed().as_secs_f32(),
+            );
+            crate::modules::screensaver::run(out, palette, &spectrum)?;
+            last_input = Instant::now();
+            force_clear = true;
+            if status.is_empty() {
+                status = "已退出屏保".to_string();
+            } else {
+                status.push_str(" · 已退出屏保");
+            }
+            continue;
+        }
+
         if let Some(dialog) = login_dialog.as_ref() {
             draw_login_screen(
                 out,
@@ -516,8 +759,8 @@ pub(super) fn event_loop(
                 out,
                 banner,
                 palette,
-                cats,
-                registry,
+                &registry.categories,
+                &registry,
                 &rows,
                 &expanded,
                 selected,
@@ -533,6 +776,8 @@ pub(super) fn event_loop(
                 viewport.1,
                 force_clear,
                 pending_update.is_some(),
+                &toasts,
+                popup.as_ref(),
             )?;
         }
         force_clear = false;
@@ -549,6 +794,42 @@ pub(super) fn event_loop(
                         }
                     }
                     Event::Key(key) if key.kind == KeyEventKind::Press => {
+                        last_input = Instant::now();
+                        if let Some(active) = popup.take() {
+                            if matches!(
+                                key.code,
+                                KeyCode::Enter
+                                    | KeyCode::Esc
+                                    | KeyCode::Char(' ')
+                                    | KeyCode::Char('q')
+                                    | KeyCode::Char('Q')
+                            ) {
+                                force_clear = true;
+                            } else {
+                                popup = Some(active);
+                            }
+                        } else {
+                        if login_dialog.is_none()
+                            && picker.is_none()
+                            && konami_step(&mut konami_pos, key.code)
+                        {
+                            follow_cover = false;
+                            palette = &color::HIDDEN_PALETTE;
+                            status = "隐藏主题已解锁：彩虹过载".to_string();
+                            let now = start.elapsed().as_secs_f32();
+                            let newly = ach.unlock_flag(Flag::Konami);
+                            append_badges(&mut status, newly, &mut toasts, now);
+                            popup = Some(Popup::new(
+                                "隐藏彩蛋解锁",
+                                vec![
+                                    "隐藏配色「隐藏·彩虹过载」已启用".to_string(),
+                                    "输入 ↑↑↓↓←→←→ B A 触发的 Konami 彩蛋".to_string(),
+                                ],
+                                NoticeKind::Reward,
+                                now,
+                            ));
+                            force_clear = true;
+                        }
                         if let Some(mut dialog) = login_dialog.take() {
                             match key.code {
                                 KeyCode::Esc => {
@@ -690,6 +971,12 @@ pub(super) fn event_loop(
                                         status = format!("当前配色：{}", chosen.name);
                                     }
                                     picker = None;
+                                    toasts.push(
+                                        "配色已切换",
+                                        status.clone(),
+                                        NoticeKind::Info,
+                                        start.elapsed().as_secs_f32(),
+                                    );
                                     force_clear = true;
                                 }
                                 KeyCode::Esc
@@ -720,16 +1007,34 @@ pub(super) fn event_loop(
                                 picker = Some(PickerState {
                                     selected: current_picker_index(follow_cover, palette),
                                 });
+                            } else if matches!(action, Action::PluginCenter) {
+                                handle_plugin_center(
+                                    out,
+                                    palette,
+                                    &mut registry,
+                                    &mut expanded,
+                                    &mut selected,
+                                    &mut status,
+                                )?;
                             } else if !handle_online_action(
                                 &action,
                                 &mut account,
                                 &mut login_dialog,
-                                &mut pending_update,
                                 &mut checking_update,
                                 &check_tx,
                                 &mut status,
+                                &mut toasts,
+                                start.elapsed().as_secs_f32(),
                             ) {
-                                execute_action(&action, out, palette, registry, &spectrum, &mut status)?;
+                                execute_action(&action, out, palette, &registry, &spectrum, &mut status)?;
+                                record_action_achievements(
+                                    &mut ach,
+                                    &action,
+                                    &mut status,
+                                    &mut toasts,
+                                    start.elapsed().as_secs_f32(),
+                                );
+                                last_input = Instant::now();
                             }
                             force_clear = true;
                         } else {
@@ -755,7 +1060,7 @@ pub(super) fn event_loop(
                                         status.clear();
                                     }
                                     Row::Item(ci, ii) => {
-                                        let action = cats[ci].items[ii].action.clone();
+                                        let action = registry.categories[ci].items[ii].action.clone();
                                         status.clear();
                                         if matches!(action, Action::PalettePicker) {
                                             picker = Some(PickerState {
@@ -763,23 +1068,41 @@ pub(super) fn event_loop(
                                                     follow_cover, palette,
                                                 ),
                                             });
+                                        } else if matches!(action, Action::PluginCenter) {
+                                            handle_plugin_center(
+                                                out,
+                                                palette,
+                                                &mut registry,
+                                                &mut expanded,
+                                                &mut selected,
+                                                &mut status,
+                                            )?;
                                         } else if !handle_online_action(
                                             &action,
                                             &mut account,
                                             &mut login_dialog,
-                                            &mut pending_update,
                                             &mut checking_update,
                                             &check_tx,
                                             &mut status,
+                                            &mut toasts,
+                                            start.elapsed().as_secs_f32(),
                                         ) {
                                             execute_action(
                                                 &action,
                                                 out,
                                                 palette,
-                                                registry,
+                                                &registry,
                                                 &spectrum,
                                                 &mut status,
                                             )?;
+                                            record_action_achievements(
+                                                &mut ach,
+                                                &action,
+                                                &mut status,
+                                                &mut toasts,
+                                                start.elapsed().as_secs_f32(),
+                                            );
+                                            last_input = Instant::now();
                                         }
                                         force_clear = true;
                                     }
@@ -822,24 +1145,48 @@ pub(super) fn event_loop(
                                     status = "歌词偏移已重置".to_string();
                                 }
                                 KeyCode::Char('?') => {
+                                    let mut lines = vec![
+                                        "↑ ↓ / W S    移动选择".to_string(),
+                                        "Enter / →    展开分类 / 打开模块".to_string(),
+                                        "← / Space    收起分类".to_string(),
+                                        "C            切换配色方案".to_string(),
+                                        "U            下载已发现的新版本".to_string(),
+                                        "Q / Esc      退出 Phosphor".to_string(),
+                                        "无操作 60 秒自动进入闲置屏保".to_string(),
+                                    ];
                                     if registry.hotkeys.is_empty() {
-                                        status = "当前没有插件热键".to_string();
+                                        lines.push("当前没有插件热键".to_string());
                                     } else {
-                                        status = registry
-                                            .hotkeys
-                                            .iter()
-                                            .map(|h| format!("{} {}", h.key, h.name))
-                                            .collect::<Vec<_>>()
-                                            .join("  ·  ");
+                                        lines.push("插件热键：".to_string());
+                                        for h in registry.hotkeys.iter().take(5) {
+                                            lines.push(format!("  {}  {}", h.key, h.name));
+                                        }
+                                        if registry.hotkeys.len() > 5 {
+                                            lines.push(format!(
+                                                "  … 还有 {} 个热键",
+                                                registry.hotkeys.len() - 5
+                                            ));
+                                        }
                                     }
+                                    popup = Some(Popup::new(
+                                        "快捷键与帮助",
+                                        lines,
+                                        NoticeKind::Info,
+                                        start.elapsed().as_secs_f32(),
+                                    ));
+                                    status.clear();
+                                    force_clear = true;
                                 }
                                 KeyCode::Char('u') | KeyCode::Char('U') => {
                                     if let Some(info) = pending_update.clone() {
                                         if downloading_version.is_some() {
                                             status = "更新正在下载中…".to_string();
-                                        } else if let Some(acct) = account.clone() {
+                                        } else {
                                             downloading_version = Some(info.version.clone());
-                                            status = format!("正在下载更新 v{}…", info.version);
+                                            status = format!(
+                                                "正在从 GitHub 下载更新 v{}…",
+                                                info.version
+                                            );
                                             let tx = download_tx.clone();
                                             let dest = crate::config::config_dir()
                                                 .map(|d| d.join("updates"))
@@ -847,21 +1194,17 @@ pub(super) fn event_loop(
                                             let spawn = std::thread::Builder::new()
                                                 .name("phosphor-update-download".into())
                                                 .spawn(move || {
-                                                    let result = server::download_update(
-                                                        &acct, &info, &dest,
-                                                    )
-                                                    .map_err(|e| e.message);
+                                                    let result = github::download_update(&info, &dest)
+                                                        .map_err(|e| e.message);
                                                     let _ = tx.send(DownloadOutcome { result });
                                                 });
                                             if spawn.is_err() {
                                                 downloading_version = None;
                                                 status = "无法启动下载线程".to_string();
                                             }
-                                        } else {
-                                            status = "请先登录账号".to_string();
                                         }
                                     } else if checking_update {
-                                        status = "正在检查更新…".to_string();
+                                        status = "正在从 GitHub 检查更新…".to_string();
                                     } else {
                                         status = "没有可用更新，请先检查更新".to_string();
                                     }
@@ -871,6 +1214,7 @@ pub(super) fn event_loop(
                                 }
                                 _ => {}
                             }
+                        }
                         }
                     }
                     _ => {}

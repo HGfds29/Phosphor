@@ -49,6 +49,18 @@ fn builtin_providers() -> HashSet<String> {
         "falling_sand",
         "hyperdrive",
         "cyber_eye",
+        "sysmon",
+        "matrix_rain",
+        "clock",
+        "wireframe",
+        "code_stream",
+        "neon_city",
+        "lenia",
+        "image_art",
+        "split_view",
+        "screensaver",
+        "achievements",
+        "plugin_center",
         "server",
         "server_login",
         "server_logout",
@@ -68,6 +80,16 @@ fn canonical_dep(dep: &str) -> String {
         "sand" => "falling_sand".into(),
         "warp" | "star" | "tunnel" => "hyperdrive".into(),
         "eye" | "iris" | "cybereye" => "cyber_eye".into(),
+        "monitor" | "sys_monitor" | "system_monitor" => "sysmon".into(),
+        "matrix" | "rain" => "matrix_rain".into(),
+        "wire" => "wireframe".into(),
+        "code" | "binary" | "code_fall" => "code_stream".into(),
+        "city" | "neon" => "neon_city".into(),
+        "nebula" | "particles" => "lenia".into(),
+        "image" | "art" | "picture" => "image_art".into(),
+        "split" | "multiview" => "split_view".into(),
+        "plugin_store" => "plugin_center".into(),
+        "badges" => "achievements".into(),
         "online" => "server".into(),
         other => other.to_string(),
     }
@@ -84,19 +106,11 @@ fn builtin_item(id: &str, name: &str, desc: &str, action: Action) -> MenuItem {
 }
 
 /// 默认工具栏目（内置模块，永远存在）
+/// 分类按用户目的组织：看效果 → 玩模拟 → 用工具 → 改外观 → 在线功能 → 帮助示例
 pub(crate) fn builtin_categories() -> Vec<MenuCategory> {
     vec![
         MenuCategory {
-            name: "音频".into(),
-            items: vec![builtin_item(
-                "music_spectrum",
-                "音乐频谱",
-                "终端音频频谱可视化",
-                Action::Builtin(BuiltinModule::MusicSpectrum),
-            )],
-        },
-        MenuCategory {
-            name: "视觉".into(),
+            name: "视觉特效".into(),
             items: vec![
                 builtin_item(
                     "render3d",
@@ -116,31 +130,127 @@ pub(crate) fn builtin_categories() -> Vec<MenuCategory> {
                     "8 瓣点阵虹膜、机械瞳孔与 HUD 遥测的赛博义眼",
                     Action::Builtin(BuiltinModule::CyberEye),
                 ),
+                builtin_item(
+                    "wireframe",
+                    "3D 线框展台",
+                    "旋转的多面体 / 超立方体 / 龙形线框，不需要音频",
+                    Action::Builtin(BuiltinModule::Wireframe),
+                ),
+                builtin_item(
+                    "neon_city",
+                    "霓虹城市飞越",
+                    "程序化 3D 线框都市、透视网格与霓虹飞行光轨",
+                    Action::Builtin(BuiltinModule::NeonCity),
+                ),
+                builtin_item(
+                    "image_art",
+                    "图片转终端艺术",
+                    "本地图片转 Braille 点阵画，支持抖动、配色映射与扫描生成",
+                    Action::Builtin(BuiltinModule::ImageArt),
+                ),
+                builtin_item(
+                    "music_spectrum",
+                    "音乐频谱",
+                    "终端音频频谱可视化，随音乐律动",
+                    Action::Builtin(BuiltinModule::MusicSpectrum),
+                ),
+                builtin_item(
+                    "matrix_rain",
+                    "数字雨",
+                    "Matrix 风格多配色字符雨，可调速度和密度",
+                    Action::Builtin(BuiltinModule::MatrixRain),
+                ),
+                builtin_item(
+                    "code_stream",
+                    "代码瀑布",
+                    "代码瀑布 / 二进制流双模式，黑客工作台氛围",
+                    Action::Builtin(BuiltinModule::CodeStream),
+                ),
             ],
         },
         MenuCategory {
-            name: "模拟".into(),
-            items: vec![builtin_item(
-                "falling_sand",
-                "落沙沙盒",
-                "彩色沙粒与流体模拟",
-                Action::Builtin(BuiltinModule::FallingSand),
-            )],
-        },
-        MenuCategory {
-            name: "在线".into(),
+            name: "模拟互动".into(),
             items: vec![
                 builtin_item(
-                    "server_login",
-                    "账号登录",
-                    "登录或注册 Phosphor 服务器账号",
-                    Action::ServerLogin,
+                    "lenia",
+                    "Lenia 连续生命 / 粒子星云",
+                    "连续元胞自动机与流向场粒子，支持鼠标涂抹 / 吸引",
+                    Action::Builtin(BuiltinModule::Lenia),
+                ),
+                builtin_item(
+                    "falling_sand",
+                    "落沙沙盒",
+                    "彩色沙粒与流体模拟",
+                    Action::Builtin(BuiltinModule::FallingSand),
+                ),
+            ],
+        },
+        MenuCategory {
+            name: "实用工具".into(),
+            items: vec![
+                builtin_item(
+                    "sysmon",
+                    "系统监视器",
+                    "CPU / 内存 / 磁盘 / 网络实时 Braille 曲线",
+                    Action::Builtin(BuiltinModule::SysMonitor),
+                ),
+                builtin_item(
+                    "clock",
+                    "终端时钟",
+                    "大字点阵时钟、日期与今日 / 本月 / 今年进度",
+                    Action::Builtin(BuiltinModule::Clock),
+                ),
+                builtin_item(
+                    "split_view",
+                    "多模块分屏画廊",
+                    "2×2 赛博驾驶舱 / 左右双屏，多模块同屏实时运行",
+                    Action::Builtin(BuiltinModule::SplitView),
+                ),
+                builtin_item(
+                    "screensaver",
+                    "闲置屏保轮播",
+                    "赛博之眼 / 曲速星环 / 3D 线框 / 数字雨自动轮播",
+                    Action::Builtin(BuiltinModule::Screensaver),
+                ),
+            ],
+        },
+        MenuCategory {
+            name: "外观设置".into(),
+            items: vec![
+                builtin_item(
+                    "palette_picker",
+                    "配色方案",
+                    "手动切换主题或跟随专辑封面取色",
+                    Action::PalettePicker,
+                ),
+                builtin_item(
+                    "achievements",
+                    "成就与彩蛋",
+                    "查看模块探索徽章、隐藏配色与特殊日期彩蛋",
+                    Action::Achievements,
+                ),
+            ],
+        },
+        MenuCategory {
+            name: "在线服务".into(),
+            items: vec![
+                builtin_item(
+                    "plugin_center",
+                    "插件中心（GitHub）",
+                    "从 GitHub 浏览、安装、更新、卸载 JSON / DLL 插件",
+                    Action::PluginCenter,
                 ),
                 builtin_item(
                     "check_update",
-                    "检查更新",
-                    "从服务器获取最新版本与更新包",
+                    "检查更新（GitHub）",
+                    "从 GitHub Releases 获取新版本，不再经过服务器",
                     Action::CheckUpdate,
+                ),
+                builtin_item(
+                    "server_login",
+                    "账号登录",
+                    "登录或注册 Phosphor 服务器账号（仅账号功能）",
+                    Action::ServerLogin,
                 ),
                 builtin_item(
                     "server_logout",
@@ -149,15 +259,6 @@ pub(crate) fn builtin_categories() -> Vec<MenuCategory> {
                     Action::ServerLogout,
                 ),
             ],
-        },
-        MenuCategory {
-            name: "外观".into(),
-            items: vec![builtin_item(
-                "palette_picker",
-                "配色方案",
-                "手动切换主题或跟随专辑封面取色",
-                Action::PalettePicker,
-            )],
         },
     ]
 }

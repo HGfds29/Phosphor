@@ -19,6 +19,7 @@ mod actions;
 mod event_loop;
 mod login_view;
 mod main_view;
+mod notify;
 mod picker_view;
 mod state;
 #[cfg(test)]
@@ -28,7 +29,7 @@ mod widgets;
 use event_loop::event_loop;
 
 /// 进入主菜单（阻塞直到用户退出），结束后恢复终端状态
-pub fn run(banner: &str, palette: &'static Palette, registry: &Registry) -> io::Result<()> {
+pub fn run(banner: &str, palette: &'static Palette, registry: Registry) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, Hide, Clear(ClearType::All))?;

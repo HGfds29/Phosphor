@@ -488,7 +488,7 @@ fn draw_sized(
     // 标题
     let title = " PHOSPHOR // 落沙沙盒 ";
     put_at(&mut buf, 3, 0, &format!("{}{}", fg(c.accent), title));
-    let ver = format!(" v{} ", env!("CARGO_PKG_VERSION"));
+    let ver = format!(" v{} ", crate::version::APP_VERSION);
     let ver_w = display_width(&ver);
     let ver_x = cols.saturating_sub(ver_w + 2);
     if ver_x > 3 + display_width(title) + 1 {

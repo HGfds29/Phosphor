@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::config;
 
@@ -28,23 +27,6 @@ pub struct Account {
     pub token: String,
     pub expires_at: i64,
     pub server_url: String,
-}
-
-#[derive(Clone, Debug)]
-pub struct UpdateInfo {
-    pub version: String,
-    pub notes: String,
-    pub size: i64,
-    pub sha256: String,
-    pub mandatory: bool,
-    pub download_url: String,
-}
-
-#[derive(Clone, Debug)]
-pub struct UpdateCheck {
-    pub current: String,
-    pub update_available: bool,
-    pub latest: Option<UpdateInfo>,
 }
 
 #[derive(Clone, Debug)]
@@ -315,169 +297,14 @@ pub fn logout(account: &Account) -> Result<(), ServerError> {
     Ok(())
 }
 
-pub fn check_update(account: &Account, current_version: &str) -> Result<UpdateCheck, ServerError> {
-    require_server_url(&account.server_url)?;
-    let url = format!(
-        "{}/api/updates/latest",
-        normalize_url(&account.server_url)
-    );
-    let client = http_client()?;
-    let resp = client
-        .get(&url)
-        .query(&[
-            ("channel", "stable".to_string()),
-            ("current", current_version.trim().to_string()),
-        ])
-        .bearer_auth(&account.token)
-        .send()
-        .map_err(net_error)?;
-    let v = read_json(resp)?;
-    let current = v
-        .get("current")
-        .and_then(Value::as_str)
-        .unwrap_or(current_version)
-        .to_string();
-    let update_available = v
-        .get("update_available")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let latest = v
-        .get("latest")
-        .filter(|x| x.is_object())
-        .map(|x| update_info_from_value(x))
-        .transpose()?;
-    Ok(UpdateCheck {
-        current,
-        update_available,
-        latest,
-    })
-}
-
-fn update_info_from_value(v: &Value) -> Result<UpdateInfo, ServerError> {
-    let field = |key: &str| -> Result<String, ServerError> {
-        v.get(key)
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .ok_or_else(|| ServerError::local(format!("更新信息缺少字段 {key}")))
-    };
-    let download_url = field("download_url")?;
-    Ok(UpdateInfo {
-        version: field("version")?,
-        notes: v.get("notes").and_then(Value::as_str).unwrap_or("").to_string(),
-        size: v.get("size").and_then(Value::as_i64).unwrap_or(0),
-        sha256: field("sha256")?,
-        mandatory: v.get("mandatory").and_then(Value::as_bool).unwrap_or(false),
-        download_url,
-    })
-}
-
-fn join_url(base: &str, path: &str) -> String {
-    if path.starts_with("http://") || path.starts_with("https://") {
-        path.to_string()
-    } else {
-        format!("{}/{}", normalize_url(base), path.trim_start_matches('/'))
-    }
-}
-
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    let digest = hasher.finalize();
-    let mut out = String::with_capacity(digest.len() * 2);
-    for b in digest {
-        use std::fmt::Write as _;
-        let _ = write!(out, "{b:02x}");
-    }
-    out
-}
-
-/// 下载更新包到 Config/updates/，校验 sha256 后返回保存路径
-pub fn download_update(
-    account: &Account,
-    info: &UpdateInfo,
-    dest_dir: &std::path::Path,
-) -> Result<PathBuf, ServerError> {
-    let url = join_url(&account.server_url, &info.download_url);
-    require_server_url(&url)?;
-    let client = Client::builder()
-        .timeout(Duration::from_secs(180))
-        .build()
-        .map_err(|e| ServerError::local(format!("创建 HTTP 客户端失败：{e}")))?;
-    let resp = client
-        .get(&url)
-        .bearer_auth(&account.token)
-        .send()
-        .map_err(net_error)?;
-    let status = resp.status().as_u16();
-    if !(200..300).contains(&status) {
-        let text = resp.text().unwrap_or_default();
-        return Err(parse_error(status, &text));
-    }
-    let bytes = resp
-        .bytes()
-        .map_err(|e| ServerError::local(format!("下载更新包失败：{e}")))?;
-    let actual = sha256_hex(&bytes);
-    if !info.sha256.eq_ignore_ascii_case(&actual) {
-        return Err(ServerError::local(format!(
-            "更新包校验失败：sha256 不匹配（期望 {}，实际 {}）",
-            info.sha256, actual
-        )));
-    }
-    fs::create_dir_all(dest_dir)
-        .map_err(|e| ServerError::local(format!("创建更新目录失败：{e}")))?;
-    let path = dest_dir.join(format!("Phosphor-v{}.exe", info.version));
-    fs::write(&path, &bytes).map_err(|e| ServerError::local(format!("写入更新文件失败：{e}")))?;
-    Ok(path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn normalize_and_join_urls() {
+    fn normalize_url_trims_spaces_and_slash() {
         assert_eq!(normalize_url(" http://a:1/ "), "http://a:1");
-        assert_eq!(
-            join_url("http://a:1/", "/api/updates/download/0.2.0?channel=stable"),
-            "http://a:1/api/updates/download/0.2.0?channel=stable"
-        );
-        assert_eq!(
-            join_url("http://a:1", "https://cdn.example/x.exe"),
-            "https://cdn.example/x.exe"
-        );
-    }
-
-    #[test]
-    fn sha256_known_vector() {
-        assert_eq!(
-            sha256_hex(b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-    }
-
-    #[test]
-    fn parses_update_response_fields() {
-        let v = json!({
-            "ok": true,
-            "current": "0.1.0",
-            "channel": "stable",
-            "update_available": true,
-            "latest": {
-                "channel": "stable",
-                "version": "0.2.0",
-                "notes": "新模块",
-                "size": 123,
-                "sha256": "abcd",
-                "mandatory": false,
-                "published_at": 1700000000,
-                "download_url": "/api/updates/download/0.2.0?channel=stable"
-            }
-        });
-        let latest = update_info_from_value(v.get("latest").unwrap()).unwrap();
-        assert_eq!(latest.version, "0.2.0");
-        assert_eq!(latest.notes, "新模块");
-        assert_eq!(latest.size, 123);
-        assert!(!latest.mandatory);
+        assert_eq!(normalize_url("https://x.example///"), "https://x.example");
     }
 
     #[test]

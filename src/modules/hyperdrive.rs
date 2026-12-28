@@ -250,7 +250,7 @@ fn draw_frame(
     // 标题 / 版本
     let title = " PHOSPHOR // 曲速星环 ";
     put_at(&mut buf, 3, 0, &format!("{}{}", fg(accent), title));
-    let ver = format!(" v{} ", env!("CARGO_PKG_VERSION"));
+    let ver = format!(" v{} ", crate::version::APP_VERSION);
     let ver_w = display_width(&ver);
     let ver_x = cols.saturating_sub(ver_w + 2);
     if ver_x > 3 + display_width(title) + 1 {
@@ -387,7 +387,8 @@ fn draw_warp(canvas: &mut Canvas, palette: &Palette, snap: &AudioSnapshot, anim:
     let ph = canvas.h as f32;
     let cx = pw * 0.5;
     let cy = ph * 0.5;
-    let focal = ph * 0.95;
+    // 以内容区短边的一半作为最大可见半径，保证隧道环完整留在画布内
+    let fit = (pw.min(ph) * 0.5 - 2.0).max(6.0);
     let bass = avg_band(&snap.fine, 0, 8);
     let energy = avg_all(&snap.fine);
 
@@ -404,25 +405,30 @@ fn draw_warp(canvas: &mut Canvas, palette: &Palette, snap: &AudioSnapshot, anim:
         );
     }
 
-    // 隧道环：从深处飞向镜头，低音让环面起伏
-    let rings = 18usize;
-    let base_r = 1.32f32;
+    // 隧道环：从深处飞向镜头。t=1 是隧道深处（小环），t=0 贴近镜头（大环），
+    // 半径按屏幕适配缩放，音频只做幅度很小的呼吸，不会把环推出画布。
+    let rings = 22usize;
+    let segments = 64usize;
     for ring in 0..rings {
         let t = ((ring as f32 / rings as f32) - anim.travel * 0.55).rem_euclid(1.0);
-        let z = 0.16 + t * 1.26;
-        let near = (1.0 - t).powf(1.45);
+        let depth = (1.0 - t).powf(1.9);
         let band = sample_band(&snap.fine, ring as f32 / rings as f32);
-        let rr = base_r + band * 0.34 + bass * 0.10;
-        let segments = 48usize;
-        let alpha = (0.10 + near * 0.82).min(0.95);
+        let audio_mod = 1.0 + band * 0.15 + bass * 0.06;
+        let r = (fit * (0.14 + 0.74 * depth) * audio_mod).min(fit * 0.98);
+        // 贴近镜头时淡出，避免环在边缘突然消失
+        let edge_fade = (t * 7.0).clamp(0.0, 1.0);
+        let alpha = ((0.26 + 0.58 * depth + 0.12 * band) * edge_fade).min(0.95);
+        if alpha <= 0.01 {
+            continue;
+        }
         let mut prev: Option<(f32, f32)> = None;
         for seg in 0..=segments {
             let theta = seg as f32 / segments as f32 * std::f32::consts::TAU
                 + anim.spin * 0.12
                 + ring as f32 * 0.05;
-            let wobble = 1.0 + 0.06 * (theta * 3.0 + anim.clock * 1.3 + ring as f32).sin();
-            let x = cx + theta.cos() * rr * wobble * focal / z;
-            let y = cy + theta.sin() * rr * wobble * focal / z;
+            let wobble = 1.0 + 0.04 * (theta * 3.0 + anim.clock * 1.3 + ring as f32).sin();
+            let x = cx + theta.cos() * r * wobble;
+            let y = cy + theta.sin() * r * wobble;
             if let Some((px, py)) = prev {
                 let col = color::gradient_cycle(
                     palette.stops,
@@ -442,38 +448,42 @@ fn draw_warp(canvas: &mut Canvas, palette: &Palette, snap: &AudioSnapshot, anim:
         let s2 = hash01(i.wrapping_mul(389).wrapping_add(29));
         let speed_factor = 0.40 + s1 * 0.35;
         let t = (s0 - anim.travel * speed_factor).rem_euclid(1.0);
-        let z = 0.14 + t * 1.42;
-        let prev_z = z + 0.055 + energy * 0.03;
-        let radius = 0.42 + s2 * 1.28 + bass * 0.10;
-        let twist = z * 2.4 + anim.spin * 0.25;
-        let angle = s1 * std::f32::consts::TAU + twist + i as f32 * 0.011;
+        // depth=0 在隧道深处，depth=1 飞到镜头前
+        let depth = (1.0 - t).powf(1.6);
+        let trail_t = (t + 0.055 + energy * 0.03).min(1.0);
+        let prev_depth = (1.0 - trail_t).powf(1.6);
+        let wall = 0.20 + s2 * 0.80;
+        let bass_mod = 1.0 + bass * 0.08;
+        let radius = (fit * wall * (0.16 + 0.82 * depth) * bass_mod).min(fit * 0.99);
+        let prev_radius = (fit * wall * (0.16 + 0.82 * prev_depth) * bass_mod).min(fit * 0.99);
+        let twist = anim.spin * 0.25 + i as f32 * 0.011;
+        let angle = s1 * std::f32::consts::TAU + twist;
         let col = color::gradient_cycle(palette.stops, s2 * 0.8 + anim.clock * 0.025);
-        let near = (1.0 - t).powf(1.35);
-        let x = cx + angle.cos() * radius * focal / z;
-        let y = cy + angle.sin() * radius * focal / z;
-        let px = cx + angle.cos() * radius * focal / prev_z;
-        let py = cy + angle.sin() * radius * focal / prev_z;
-        canvas.line(px, py, x, y, col, 0.20 + near * 0.60);
-        if t < 0.72 {
-            canvas.glow(x, y, col, near.max(0.15));
-            if t < 0.32 {
-                canvas.glow(x, y, WHITE, near * 0.32);
+        let x = cx + angle.cos() * radius;
+        let y = cy + angle.sin() * radius;
+        let px = cx + angle.cos() * prev_radius;
+        let py = cy + angle.sin() * prev_radius;
+        canvas.line(px, py, x, y, col, 0.18 + depth * 0.62);
+        if depth > 0.15 {
+            canvas.glow(x, y, col, depth.max(0.15));
+            if depth > 0.72 {
+                canvas.glow(x, y, WHITE, (depth - 0.72) * 1.1);
             }
         }
     }
 
-    // 中心声纹环：64 个频段首尾相接成锯齿光环
-    let voice_z = 0.92f32;
-    let voice_r = 0.74 + bass * 0.12;
+    // 中心声纹环：64 个频段首尾相接成锯齿光环（半径同样按屏幕适配）
+    let voice_base = fit * (0.26 + bass * 0.04);
+    let voice_gain = fit * 0.44;
     let segs = FINE_BANDS;
     let mut prev: Option<(f32, f32)> = None;
     for seg in 0..=segs {
         let k = seg % segs;
         let theta = k as f32 / segs as f32 * std::f32::consts::TAU + anim.spin * 0.35;
         let lvl = snap.fine[k].clamp(0.0, 1.0);
-        let r = voice_r + lvl * 0.68;
-        let x = cx + theta.cos() * r * focal / voice_z;
-        let y = cy + theta.sin() * r * focal / voice_z;
+        let r = voice_base + lvl * voice_gain;
+        let x = cx + theta.cos() * r;
+        let y = cy + theta.sin() * r;
         if let Some((px, py)) = prev {
             let col = color::gradient_cycle(palette.stops, k as f32 / segs as f32 + anim.clock * 0.12);
             canvas.line(px, py, x, y, col, 0.85);
@@ -712,6 +722,41 @@ mod tests {
                 .count();
             assert!(lit > 20, "{} should draw visible pixels, lit = {lit}", mode.label());
         }
+    }
+
+    #[test]
+    fn warp_outer_rings_stay_visible_with_loud_music() {
+        let mut snap = AudioSnapshot::default();
+        snap.capturing = true;
+        snap.fine = [0.9; FINE_BANDS];
+        let anim = Anim {
+            mode: Mode::Warp,
+            travel: 0.7,
+            spin: 1.3,
+            clock: 3.0,
+            paused: false,
+        };
+        let mut canvas = Canvas::new(240, 120);
+        draw_warp(&mut canvas, test_palette(), &snap, &anim);
+        let cx = canvas.w as f32 * 0.5;
+        let cy = canvas.h as f32 * 0.5;
+        let fit = canvas.w.min(canvas.h) as f32 * 0.5 - 2.0;
+        let mut outer_lit = 0usize;
+        for y in 0..canvas.h {
+            for x in 0..canvas.w {
+                let r = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt() / fit;
+                if (0.55..=0.99).contains(&r) {
+                    let p = canvas.px[y * canvas.w + x];
+                    if p.r as u32 + p.g as u32 + p.b as u32 >= 30 {
+                        outer_lit += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            outer_lit > 400,
+            "outer rings should stay visible under loud audio, got {outer_lit}"
+        );
     }
 
     #[test]

@@ -108,3 +108,26 @@ pub(crate) fn render_braille(px: &[Rgb], pw: usize, ph: usize) -> Vec<(char, Rgb
     }
     out
 }
+
+/// 把 Braille 画布按终端行输出为带 ANSI 前景色的字符串（每行宽 pw/2）
+pub(crate) fn braille_colored_lines(px: &[Rgb], pw: usize, ph: usize) -> Vec<String> {
+    let cells = render_braille(px, pw, ph);
+    let cells_w = pw / 2;
+    let cells_h = ph / 4;
+    let mut lines = Vec::with_capacity(cells_h);
+    for cy in 0..cells_h {
+        let mut line = String::with_capacity(cells_w * 8);
+        let mut last: Option<Rgb> = None;
+        for cx in 0..cells_w {
+            let (ch, col) = cells[cy * cells_w + cx];
+            if last != Some(col) {
+                line.push_str(&format!("\x1b[38;2;{};{};{}m", col.r, col.g, col.b));
+                last = Some(col);
+            }
+            line.push(ch);
+        }
+        line.push_str("\x1b[0m");
+        lines.push(line);
+    }
+    lines
+}

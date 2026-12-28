@@ -10,10 +10,12 @@ use crossterm::queue;
 
 use crate::audio;
 use crate::color::Palette;
+use crate::github;
 use crate::plugins::{Action, BuiltinModule, Registry};
-use crate::server::{self, Account, UpdateInfo};
+use crate::server::{self, Account};
 use crate::ui::{queue_clear_screen, terminal_cols_rows};
 
+use super::notify::{NoticeKind, ToastCenter};
 use super::state::{LoginDialog, spawn_update_check};
 
 /// 执行菜单项/插件热键对应的动作；Builtin/Text 占满屏幕运行，Command 临时退出菜单执行
@@ -46,6 +48,46 @@ pub(super) fn execute_action(
             status.clear();
             crate::modules::cyber_eye::run(out, palette, spectrum)?;
         }
+        Action::Builtin(BuiltinModule::SysMonitor) => {
+            status.clear();
+            crate::modules::sysmon::run(out, palette)?;
+        }
+        Action::Builtin(BuiltinModule::MatrixRain) => {
+            status.clear();
+            crate::modules::matrix_rain::run(out, palette)?;
+        }
+        Action::Builtin(BuiltinModule::Clock) => {
+            status.clear();
+            crate::modules::clock::run(out, palette)?;
+        }
+        Action::Builtin(BuiltinModule::Wireframe) => {
+            status.clear();
+            crate::modules::wireframe::run(out, palette)?;
+        }
+        Action::Builtin(BuiltinModule::CodeStream) => {
+            status.clear();
+            crate::modules::code_stream::run(out, palette)?;
+        }
+        Action::Builtin(BuiltinModule::NeonCity) => {
+            status.clear();
+            crate::modules::neon_city::run(out, palette)?;
+        }
+        Action::Builtin(BuiltinModule::Lenia) => {
+            status.clear();
+            crate::modules::lenia::run(out, palette)?;
+        }
+        Action::Builtin(BuiltinModule::ImageArt) => {
+            status.clear();
+            crate::modules::image_art::run(out, palette)?;
+        }
+        Action::Builtin(BuiltinModule::SplitView) => {
+            status.clear();
+            crate::modules::split_view::run(out, palette, spectrum)?;
+        }
+        Action::Builtin(BuiltinModule::Screensaver) => {
+            status.clear();
+            crate::modules::screensaver::run(out, palette, spectrum)?;
+        }
         Action::Text { title, content } => {
             status.clear();
             crate::modules::text_viewer::run(out, palette, title, content)?;
@@ -77,33 +119,47 @@ pub(super) fn execute_action(
         Action::CheckUpdate => {
             *status = "请在主菜单选择「检查更新」".to_string();
         }
+        Action::PluginCenter => {
+            *status = "请在主菜单选择「插件中心」".to_string();
+        }
+        Action::Achievements => {
+            status.clear();
+            let view = crate::achievements::Achievements::load();
+            crate::modules::text_viewer::run(
+                out,
+                palette,
+                "成就与彩蛋",
+                &view.render_page(),
+            )?;
+        }
     }
     Ok(())
 }
 
-/// 处理内置的在线动作（登录、退出登录、检查更新）；返回 true 表示已处理，调用方不必再执行 execute_action。
+/// 处理内置的在线动作（账号登录、退出登录、GitHub 检查更新）；返回 true 表示已处理，调用方不必再执行 execute_action。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn handle_online_action(
     action: &Action,
     account: &mut Option<Account>,
     login_dialog: &mut Option<LoginDialog>,
-    pending_update: &mut Option<UpdateInfo>,
     checking_update: &mut bool,
-    check_tx: &mpsc::Sender<Result<server::UpdateCheck, server::ServerError>>,
+    check_tx: &mpsc::Sender<Result<github::UpdateCheck, github::GitHubError>>,
     status: &mut String,
+    toasts: &mut ToastCenter,
+    now: f32,
 ) -> bool {
     match action {
         Action::ServerLogin => {
             let prefill = account.as_ref().map(|a| a.username.clone());
-            *login_dialog = Some(LoginDialog::new(prefill.as_deref(), false));
+            *login_dialog = Some(LoginDialog::new(prefill.as_deref()));
             status.clear();
             true
         }
         Action::ServerLogout => {
             if let Some(acct) = account.take() {
                 server::clear_account();
-                *pending_update = None;
                 *status = "已退出登录".to_string();
+                toasts.push("退出登录", "已安全退出当前账号", NoticeKind::Info, now);
                 // 通知服务器吊销令牌，失败也不影响本机退出
                 let _ = std::thread::Builder::new()
                     .name("phosphor-logout".into())
@@ -116,18 +172,14 @@ pub(super) fn handle_online_action(
             true
         }
         Action::CheckUpdate => {
-            if let Some(acct) = account.as_ref() {
-                if *checking_update {
-                    *status = "正在检查更新…".to_string();
-                } else if spawn_update_check(acct, check_tx) {
-                    *checking_update = true;
-                    *status = "正在检查更新…".to_string();
-                } else {
-                    *status = "无法启动更新检查线程".to_string();
-                }
+            // 更新走 GitHub Releases，不需要登录 Phosphor 服务器
+            if *checking_update {
+                *status = "正在从 GitHub 检查更新…".to_string();
+            } else if spawn_update_check(check_tx) {
+                *checking_update = true;
+                *status = "正在从 GitHub 检查更新…".to_string();
             } else {
-                *login_dialog = Some(LoginDialog::new(None, true));
-                *status = "请先登录：登录成功后会自动检查更新".to_string();
+                *status = "无法启动更新检查线程".to_string();
             }
             true
         }
@@ -284,7 +336,7 @@ pub(super) fn module_context_json(
         "type": "module_context",
         "action_id": action_id,
         "plugin": registry.dll_plugin_label(plugin),
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": crate::version::APP_VERSION,
         "cols": cols,
         "rows": rows,
         "time_ms": time_ms,

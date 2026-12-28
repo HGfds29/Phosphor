@@ -1,8 +1,9 @@
 use std::sync::mpsc;
 
 use crate::color::{self, Palette};
+use crate::github;
 use crate::plugins::MenuCategory;
-use crate::server::{self, Account};
+use crate::server::Account;
 
 pub(super) enum Row {
     Category(usize),
@@ -62,24 +63,18 @@ pub(super) struct LoginDialog {
     pub(super) message: String,
     pub(super) pending: bool,
     pub(super) seq: u64,
-    pub(super) next_check_update: bool,
 }
 
 impl LoginDialog {
-    pub(super) fn new(prefill_username: Option<&str>, next_check_update: bool) -> Self {
+    pub(super) fn new(prefill_username: Option<&str>) -> Self {
         Self {
             mode: AuthMode::Login,
             focus: LoginFocus::Username,
             username: prefill_username.unwrap_or("").to_string(),
             password: String::new(),
-            message: if next_check_update {
-                "请先登录，登录成功后将自动检查更新".to_string()
-            } else {
-                String::new()
-            },
+            message: String::new(),
             pending: false,
             seq: 0,
-            next_check_update,
         }
     }
 }
@@ -96,15 +91,13 @@ pub(super) struct DownloadOutcome {
 }
 
 pub(super) fn spawn_update_check(
-    account: &Account,
-    tx: &mpsc::Sender<Result<server::UpdateCheck, server::ServerError>>,
+    tx: &mpsc::Sender<Result<github::UpdateCheck, github::GitHubError>>,
 ) -> bool {
-    let acct = account.clone();
     let tx = tx.clone();
     std::thread::Builder::new()
         .name("phosphor-update-check".into())
         .spawn(move || {
-            let _ = tx.send(server::check_update(&acct, env!("CARGO_PKG_VERSION")));
+            let _ = tx.send(github::check_update(crate::version::APP_VERSION));
         })
         .is_ok()
 }

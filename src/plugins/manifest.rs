@@ -113,6 +113,16 @@ fn parse_action(v: &Value, default_title: &str, dll_index: Option<usize>) -> Res
                 "falling_sand" | "sand" => BuiltinModule::FallingSand,
                 "hyperdrive" | "warp" | "star" | "tunnel" => BuiltinModule::Hyperdrive,
                 "cyber_eye" | "eye" | "iris" => BuiltinModule::CyberEye,
+                "sysmon" | "sys_monitor" | "monitor" => BuiltinModule::SysMonitor,
+                "matrix_rain" | "matrix" | "rain" => BuiltinModule::MatrixRain,
+                "clock" => BuiltinModule::Clock,
+                "wireframe" | "wire" => BuiltinModule::Wireframe,
+                "code_stream" | "code" | "binary" => BuiltinModule::CodeStream,
+                "neon_city" | "city" | "neon" => BuiltinModule::NeonCity,
+                "lenia" | "nebula" | "particles" => BuiltinModule::Lenia,
+                "image_art" | "image" | "art" | "picture" => BuiltinModule::ImageArt,
+                "split_view" | "split" | "multiview" => BuiltinModule::SplitView,
+                "screensaver" | "screensave" => BuiltinModule::Screensaver,
                 _ => return Err(format!("未知内置模块「{module}」")),
             };
             Ok(Action::Builtin(m))
@@ -150,6 +160,8 @@ fn parse_action(v: &Value, default_title: &str, dll_index: Option<usize>) -> Res
             }
             Ok(Action::Url { url })
         }
+        "plugin_center" | "plugin_store" => Ok(Action::PluginCenter),
+        "achievements" | "badges" => Ok(Action::Achievements),
         "dll" => {
             let plugin = dll_index
                 .ok_or("JSON 插件不能使用 dll 动作；dll 动作只能由 DLL 插件 manifest 提供")?;

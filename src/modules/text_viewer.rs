@@ -219,7 +219,7 @@ fn draw(
     let max_title = cols.saturating_sub(20).max(4);
     let title_line = format!(" PHOSPHOR // {} ", truncate_width(title, max_title));
     put_at(&mut buf, 3, 0, &format!("{}{}", fg(accent), title_line));
-    let ver = format!(" v{} ", env!("CARGO_PKG_VERSION"));
+    let ver = format!(" v{} ", crate::version::APP_VERSION);
     let ver_x = cols.saturating_sub(display_width(&ver) + 2);
     if ver_x > 3 + display_width(&title_line) + 1 {
         put_at(&mut buf, ver_x, 0, &format!("{}{}", fg(mid), ver));
