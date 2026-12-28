@@ -161,8 +161,9 @@ pub(crate) fn download_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, Git
             "下载地址不是 GitHub 域名，已拒绝（只允许 GitHub 分发）",
         ));
     }
-    // 更新包可能有几 MB 到几十 MB，GitHub 在国内网络下可能较慢，给足整体下载时间。
-    let client = http_client(300)?;
+    // 更新包可能有几 MB 到几十 MB，GitHub 在国内网络下可能很慢（实测 8 MB 约 5 分钟），
+    // 连接超时仍由 http_client 限制为 15 秒，整体下载给足 30 分钟。
+    let client = http_client(1800)?;
     let resp = client
         .get(url.trim())
         .header("User-Agent", user_agent())
