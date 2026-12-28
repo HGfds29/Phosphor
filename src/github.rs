@@ -80,6 +80,7 @@ fn github_token() -> Option<String> {
 
 pub(crate) fn http_client(timeout_secs: u64) -> Result<Client, GitHubError> {
     Client::builder()
+        .connect_timeout(Duration::from_secs(timeout_secs.min(15)))
         .timeout(Duration::from_secs(timeout_secs))
         .build()
         .map_err(|e| GitHubError::local(format!("创建 HTTP 客户端失败：{e}")))
@@ -160,7 +161,8 @@ pub(crate) fn download_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, Git
             "下载地址不是 GitHub 域名，已拒绝（只允许 GitHub 分发）",
         ));
     }
-    let client = http_client(30)?;
+    // 更新包可能有几 MB 到几十 MB，GitHub 在国内网络下可能较慢，给足整体下载时间。
+    let client = http_client(300)?;
     let resp = client
         .get(url.trim())
         .header("User-Agent", user_agent())
@@ -439,5 +441,22 @@ mod tests {
         let url = plugin_index_url();
         assert!(url.starts_with("https://raw.githubusercontent.com/HGfds29/Phosphor/main/"));
         assert!(url.ends_with("plugin-repo/index.json"));
+    }
+
+    #[test]
+    #[ignore = "需要联网访问 GitHub 真实 Release 和插件索引"]
+    fn live_github_update_check_and_plugin_index() {
+        let check = check_update("0.2.0.0.0000").expect("在线检查更新失败");
+        assert!(check.update_available, "应检测到比 0.2.0.0.0000 更新的 Release");
+        let latest = check.latest.expect("应返回最新版本信息");
+        assert_eq!(latest.asset_name, "Phosphor.exe");
+        assert!(latest.size > 0);
+        assert!(latest.sha256.as_deref().map(|s| s.len() == 64).unwrap_or(false));
+
+        let raw = download_bytes(&plugin_index_url(), 2 * 1024 * 1024)
+            .expect("在线下载插件索引失败");
+        let text = String::from_utf8(raw).expect("插件索引不是 UTF-8");
+        let parsed: Value = serde_json::from_str(&text).expect("插件索引不是合法 JSON");
+        assert!(parsed.get("plugins").and_then(Value::as_array).is_some());
     }
 }

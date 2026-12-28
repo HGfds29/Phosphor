@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 /// 默认配置文件内容
 const DEFAULT_CONFIG: &str = r#"# Phosphor 配置文件（首次运行时自动生成）
-version = "0.2.2.3.0007"
+version = "0.2.2.4.0008"
 
 # 配色方案：random 表示每次启动随机
 palette = "random"
