@@ -15,6 +15,7 @@ const MAX_TOASTS: usize = 3;
 const TOAST_TTL: f32 = 4.5;
 const TOAST_ROWS: usize = 3;
 const TOAST_SLOT: usize = 4;
+const LOGIN_PROMPT_ROWS: usize = 3;
 const CARD_BG: Rgb = Rgb::new(9, 11, 20);
 const INK: Rgb = Rgb::new(240, 244, 252);
 const DIM_INK: Rgb = Rgb::new(150, 156, 176);
@@ -65,13 +66,40 @@ pub(super) struct Toast {
 
 pub(super) struct ToastCenter {
     items: VecDeque<Toast>,
+    /// 启动时未登录的右下角常驻提示（不自动消失，Y/N/P 处理）
+    login_prompt: Option<LoginPrompt>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct LoginPrompt {
+    /// None = 正在检测，Some(true) = 在线，Some(false) = 离线/未配置
+    pub online: Option<bool>,
 }
 
 impl ToastCenter {
     pub(super) fn new() -> Self {
         Self {
             items: VecDeque::new(),
+            login_prompt: None,
         }
+    }
+
+    pub(super) fn set_login_prompt(&mut self, online: Option<bool>) {
+        self.login_prompt = Some(LoginPrompt { online });
+    }
+
+    pub(super) fn update_login_prompt_online(&mut self, online: Option<bool>) {
+        if let Some(prompt) = self.login_prompt.as_mut() {
+            prompt.online = online;
+        }
+    }
+
+    pub(super) fn clear_login_prompt(&mut self) {
+        self.login_prompt = None;
+    }
+
+    pub(super) fn has_login_prompt(&self) -> bool {
+        self.login_prompt.is_some()
     }
 
     pub(super) fn push(
@@ -338,7 +366,65 @@ fn draw_popup(
     Ok(())
 }
 
-/// 把右下角 Toast 与居中弹窗画到当前帧缓冲的顶层（在 EndSynchronizedUpdate 之前调用）。
+/// 右下角常驻登录提示卡：标题 + 登录收益说明 + 快捷键提示（不自动消失）
+fn draw_login_prompt(
+    buf: &mut Vec<u8>,
+    palette: &Palette,
+    prompt: &LoginPrompt,
+    now: f32,
+    x: usize,
+    top: usize,
+    w: usize,
+) -> io::Result<()> {
+    let phase = now * 0.06;
+    let edge = gradient_cycle(palette.stops, phase + 0.15);
+    let tint = Rgb::new(255, 224, 130);
+    let inner = w.saturating_sub(2);
+
+    let label = truncate_width(" ✦ 建议登录账号 ", w.saturating_sub(4));
+    let label_w = display_width(&label);
+    let fill = w.saturating_sub(3 + label_w);
+    let mut top_line = String::new();
+    top_line.push_str(&color::paint_on("╭", edge, CARD_BG));
+    top_line.push_str(&color::paint_on("─", edge, CARD_BG));
+    top_line.push_str(&color::paint_on(&label, tint, CARD_BG));
+    top_line.push_str(&gradient_cells(fill, '─', palette.stops, phase + 0.22, CARD_BG));
+    top_line.push_str(&color::paint_on("╮", edge, CARD_BG));
+    queue!(buf, MoveTo(x as u16, top as u16), Print(top_line))?;
+
+    let message = match prompt.online {
+        Some(true) => "登录后可同步成就、查看排行榜、自动上报崩溃",
+        Some(false) => "账号服务器离线，登录与云端功能暂不可用",
+        None => "登录后可同步成就、查看排行榜、自动上报崩溃",
+    };
+    let msg = truncate_width(message, inner.saturating_sub(2));
+    let body = pad_right(&format!(" {msg} "), inner);
+    let mut row = String::new();
+    row.push_str(&color::paint_on("│", edge, CARD_BG));
+    row.push_str(&color::paint_on(&body, INK, CARD_BG));
+    row.push_str(&color::paint_on("│", edge, CARD_BG));
+    queue!(buf, MoveTo(x as u16, top as u16 + 1), Print(row))?;
+
+    let hint = " Y 登录 · N 关闭 · P 永久不显示 ";
+    let hint = truncate_width(hint, inner);
+    let hint_w = display_width(&hint);
+    let left = inner.saturating_sub(hint_w) / 2;
+    let right = inner.saturating_sub(hint_w).saturating_sub(left);
+    let mut bottom = String::new();
+    bottom.push_str(&color::paint_on("╰", edge, CARD_BG));
+    if left > 0 {
+        bottom.push_str(&color::paint_on(&"─".repeat(left), edge, CARD_BG));
+    }
+    bottom.push_str(&color::paint_on(&hint, tint, CARD_BG));
+    if right > 0 {
+        bottom.push_str(&color::paint_on(&"─".repeat(right), edge, CARD_BG));
+    }
+    bottom.push_str(&color::paint_on("╯", edge, CARD_BG));
+    queue!(buf, MoveTo(x as u16, top as u16 + 2), Print(bottom))?;
+    Ok(())
+}
+
+/// 把右下角 Toast、常驻登录提示与居中弹窗画到当前帧缓冲的顶层（在 EndSynchronizedUpdate 之前调用）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_overlays(
     buf: &mut Vec<u8>,
@@ -351,11 +437,17 @@ pub(super) fn draw_overlays(
     popup: Option<&Popup>,
 ) -> io::Result<()> {
     let max_w = cols.saturating_sub(10).min(48);
-    if max_w >= 24 && footer_rule_y >= 8 {
-        let active = toasts.active(now);
-        let bottom_limit = footer_rule_y.saturating_sub(1);
+    let prompt_w = cols.saturating_sub(8).min(56);
+    let active = toasts.active(now);
+    let bottom_limit = footer_rule_y.saturating_sub(1);
+    if cols >= 36 && footer_rule_y >= 8 {
+        let reserved = if toasts.login_prompt.is_some() {
+            LOGIN_PROMPT_ROWS + 1
+        } else {
+            0
+        };
         for (slot, toast) in active.iter().rev().take(MAX_TOASTS).enumerate() {
-            let offset = slot * TOAST_SLOT;
+            let offset = slot * TOAST_SLOT + reserved;
             if bottom_limit < 6 + offset + (TOAST_ROWS - 1) {
                 break;
             }
@@ -367,6 +459,13 @@ pub(super) fn draw_overlays(
             let w = want.clamp(min_w, max_w);
             let x = cols.saturating_sub(4 + w);
             draw_toast(buf, palette, toast, now, x, top, w)?;
+        }
+        if let Some(prompt) = toasts.login_prompt.as_ref() {
+            let top = bottom_limit.saturating_sub(LOGIN_PROMPT_ROWS - 1);
+            if bottom_limit >= 6 + LOGIN_PROMPT_ROWS - 1 && cols >= 36 {
+                let x = cols.saturating_sub(4 + prompt_w);
+                draw_login_prompt(buf, palette, prompt, now, x, top, prompt_w)?;
+            }
         }
     }
     if let Some(popup) = popup {
@@ -428,6 +527,30 @@ mod tests {
             let body = centered_footer(w - 2, "Enter / Esc 关闭");
             assert_eq!(display_width(&body), w - 2, "footer width mismatch for box width {w}");
         }
+    }
+
+    #[test]
+    fn login_prompt_renders_persistent_card_with_key_hints() {
+        let palette = &PALETTES[0];
+        let mut toasts = ToastCenter::new();
+        toasts.set_login_prompt(Some(true));
+        assert!(toasts.has_login_prompt());
+        let mut buf = Vec::new();
+        // 很久以后依然显示（不自动消失）
+        draw_overlays(&mut buf, 100, 30, 27, palette, 999.0, &toasts, None).unwrap();
+        let text = String::from_utf8_lossy(&buf);
+        assert!(text.contains("建议登录账号"));
+        assert!(text.contains("排行榜"));
+        assert!(text.contains("Y 登录"));
+        assert!(text.contains("N 关闭"));
+        assert!(text.contains("P 永久不显示"));
+        toasts.update_login_prompt_online(Some(false));
+        let mut buf2 = Vec::new();
+        draw_overlays(&mut buf2, 100, 30, 27, palette, 1.0, &toasts, None).unwrap();
+        let text2 = String::from_utf8_lossy(&buf2);
+        assert!(text2.contains("服务器离线"));
+        toasts.clear_login_prompt();
+        assert!(!toasts.has_login_prompt());
     }
 
     #[test]

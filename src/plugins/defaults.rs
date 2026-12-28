@@ -196,7 +196,7 @@ pub(crate) const PLUGIN_README: &str = r##"Phosphor 插件说明
      falling_sand（sand）、hyperdrive（warp / star / tunnel）、cyber_eye（eye / iris）、
      sysmon（monitor）、matrix_rain（matrix / rain）、clock、wireframe（wire）、code_stream（code / binary）、
      neon_city（city / neon）、lenia（nebula / particles）、image_art（image / art / picture）、split_view（split / multiview）、screensaver、
-     server（online）、server_login、server_logout、check_update、plugin_center（plugin_store）、achievements（badges）、palette_picker
+     server（online）、server_login、server_logout、leaderboard（ranking）、crash_report（crash）、check_update、plugin_center（plugin_store）、achievements（badges）、palette_picker
 · 支持依赖链和任意文件顺序；找不到依赖、依赖插件被禁用/加载失败、循环依赖都会报错。
 · 只有依赖全部满足的插件/条目才会出现在菜单里；错误详情见 Config/plugins/errors.log。
 
@@ -240,7 +240,7 @@ WASD / HJKL / [ / ] / \ / ? 等菜单自带按键上，否则会优先触发你�
         "type": "module_context",
         "action_id": "clock",
         "plugin": "my-plugin.dll",
-        "version": "0.2.2.5.0009",
+        "version": "0.3.0.0.0010",
         "cols": 120, "rows": 30, "time_ms": 1234,
         "palette": { "name": "熔岩", "stops": [[r,g,b],[r,g,b],...] },
         "theme": { "title": "...", "tagline": "...", "menu_title": "...", "welcome": "..." }

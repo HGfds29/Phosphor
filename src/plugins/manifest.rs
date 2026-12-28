@@ -162,6 +162,8 @@ fn parse_action(v: &Value, default_title: &str, dll_index: Option<usize>) -> Res
         }
         "plugin_center" | "plugin_store" => Ok(Action::PluginCenter),
         "achievements" | "badges" => Ok(Action::Achievements),
+        "leaderboard" | "ranking" => Ok(Action::Leaderboard),
+        "crash_report" | "crash" => Ok(Action::CrashReport),
         "dll" => {
             let plugin = dll_index
                 .ok_or("JSON 插件不能使用 dll 动作；dll 动作只能由 DLL 插件 manifest 提供")?;

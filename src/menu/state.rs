@@ -3,7 +3,7 @@ use std::sync::mpsc;
 use crate::color::{self, Palette};
 use crate::github;
 use crate::plugins::MenuCategory;
-use crate::server::Account;
+use crate::server::{self, Account, ServerConfig};
 
 pub(super) enum Row {
     Category(usize),
@@ -88,6 +88,116 @@ pub(super) struct AuthOutcome {
 /// 后台下载更新线程返回的结果
 pub(super) struct DownloadOutcome {
     pub(super) result: Result<std::path::PathBuf, String>,
+}
+
+/// 启动时账号服务器健康检查结果
+pub(super) enum ServerHealthOutcome {
+    Unconfigured,
+    Online(server::HealthInfo),
+    Offline(String),
+}
+
+pub(super) fn spawn_health_check(
+    cfg: &ServerConfig,
+    tx: &mpsc::Sender<ServerHealthOutcome>,
+) -> bool {
+    if cfg.url.trim().is_empty() {
+        let _ = tx.send(ServerHealthOutcome::Unconfigured);
+        return true;
+    }
+    let cfg = cfg.clone();
+    let tx = tx.clone();
+    std::thread::Builder::new()
+        .name("phosphor-server-health".into())
+        .spawn(move || {
+            let outcome = match server::health(&cfg) {
+                Ok(info) => ServerHealthOutcome::Online(info),
+                Err(e) => ServerHealthOutcome::Offline(e.message),
+            };
+            let _ = tx.send(outcome);
+        })
+        .is_ok()
+}
+
+pub(super) fn spawn_sync_achievements(
+    account: &Account,
+    stats: &crate::achievements::Stats,
+    tx: &mpsc::Sender<Result<server::AchievementSync, String>>,
+) -> bool {
+    let account = account.clone();
+    let stats = stats.clone();
+    let tx = tx.clone();
+    std::thread::Builder::new()
+        .name("phosphor-achievements-sync".into())
+        .spawn(move || {
+            let result = server::sync_achievements(&account, &stats).map_err(|e| e.message);
+            let _ = tx.send(result);
+        })
+        .is_ok()
+}
+
+pub(super) fn spawn_leaderboard(
+    account: &Account,
+    stats: &crate::achievements::Stats,
+    tx: &mpsc::Sender<Result<String, String>>,
+) -> bool {
+    let account = account.clone();
+    let stats = stats.clone();
+    let tx = tx.clone();
+    std::thread::Builder::new()
+        .name("phosphor-leaderboard".into())
+        .spawn(move || {
+            let result = server::sync_achievements(&account, &stats)
+                .and_then(|sync| {
+                    let board = server::fetch_leaderboard(&account, 20)?;
+                    Ok(server::format_leaderboard_page(&sync, &board, &account.username))
+                })
+                .map_err(|e| e.message);
+            let _ = tx.send(result);
+        })
+        .is_ok()
+}
+
+pub(super) fn spawn_crash_report(
+    account: &Account,
+    message: String,
+    backtrace: String,
+    tx: &mpsc::Sender<Result<u64, String>>,
+) -> bool {
+    let account = account.clone();
+    let tx = tx.clone();
+    std::thread::Builder::new()
+        .name("phosphor-crash-report".into())
+        .spawn(move || {
+            let result = server::report_crash(&account, &message, &backtrace)
+                .map(|r| r.id)
+                .map_err(|e| e.message);
+            let _ = tx.send(result);
+        })
+        .is_ok()
+}
+
+/// 读取本机 crash.log 末尾最多 max_chars 个字符，用于手动崩溃上报。
+pub(super) fn read_crash_log(max_chars: usize) -> Option<(String, String)> {
+    let path = crate::config::config_dir()?.join("crash.log");
+    let text = std::fs::read_to_string(path).ok()?;
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let count = text.chars().count();
+    let tail: String = if count > max_chars {
+        text.chars().skip(count - max_chars).collect()
+    } else {
+        text.to_string()
+    };
+    let first = text
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("本地崩溃日志")
+        .trim();
+    let message: String = format!("手动上报：{first}").chars().take(120).collect();
+    Some((message, tail))
 }
 
 pub(super) fn spawn_update_check(

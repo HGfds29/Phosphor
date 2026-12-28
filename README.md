@@ -64,8 +64,8 @@ Phosphor 是一个赛博风 Rust 终端整合包 / 模块切换器：全屏 TUI 
 - 版本号取自 `src/version.rs` 的 `APP_VERSION`；发布资产命名为 `Phosphor.exe`，更新器会自动选择
 - 本仓库的 [`plugin-repo/`](plugin-repo/) 提供插件索引格式与示例插件；新增插件只需上传文件并更新 `index.json`
 
-### 账号服务器（可选，仅登录 / 注册）
-开源仓库不包含服务器地址。账号功能需要自行配置 Phosphor-Server：
+### 账号服务器（可选：账号登录、成就排行榜、崩溃上报）
+开源仓库不包含服务器地址。账号与云端功能需要自行配置 Phosphor-Server：
 
 1. 设置环境变量 `PHOSPHOR_SERVER_URL`（优先级最高），例如：
 
@@ -81,7 +81,13 @@ $env:PHOSPHOR_SERVER_URL = "https://your-server.example"
 }
 ```
 
-优先级：环境变量 `PHOSPHOR_SERVER_URL` > `Config/server.json` > 未配置。登录界面只显示服务器是否已配置，不会展示真实地址。账号服务器只负责登录 / 注册 / 登出，不参与更新与插件分发。
+优先级：环境变量 `PHOSPHOR_SERVER_URL` > `Config/server.json` > 未配置。登录界面只显示服务器是否已配置，不会展示真实地址。账号服务器负责登录 / 注册 / 登出、成就同步与排行榜、崩溃上报，不参与更新与插件分发。
+
+- 每次启动都会请求 `/api/health` 检测服务器在线状态并给出右下角提示
+- 未登录且未关闭提示时，启动后右下角显示登录提示：`Y` 进入登录界面、`N` 本次关闭、`P` 永久不再显示（记录在 `Config/login_prompt.json`）
+- 主菜单「在线服务 → 成就排行榜」会先把本机成就同步到账号，再显示全球排行榜与自己的名次（需登录）
+- 主菜单「在线服务 → 崩溃上报」会上传 `Config/crash.log`（需登录）；登录状态下发生 panic 也会自动上报
+- 积分规则：徽章 × 1000 + 已体验模块 × 100 + min(累计运行次数, 9999)
 
 ## 版本号
 

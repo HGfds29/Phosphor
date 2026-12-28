@@ -261,9 +261,26 @@ pub(super) fn event_loop(
     let (auth_tx, auth_rx) = mpsc::channel::<AuthOutcome>();
     let (download_tx, download_rx) = mpsc::channel::<DownloadOutcome>();
     let (check_tx, check_rx) = mpsc::channel::<Result<github::UpdateCheck, github::GitHubError>>();
+    let (health_tx, health_rx) = mpsc::channel::<ServerHealthOutcome>();
+    let (sync_tx, sync_rx) = mpsc::channel::<Result<server::AchievementSync, String>>();
+    let (leaderboard_tx, leaderboard_rx) = mpsc::channel::<Result<String, String>>();
+    let (crash_tx, crash_rx) = mpsc::channel::<Result<u64, String>>();
     let mut checking_update = false;
     let mut downloading_version: Option<String> = None;
     let mut pending_update: Option<UpdateInfo> = None;
+    let mut leaderboard_busy = false;
+    let mut crash_busy = false;
+    let mut server_online: Option<bool> = None;
+
+    // 启动登录提示：未登录且没有永久禁用时，右下角常驻显示
+    if account.is_none() && !crate::config::login_prompt_disabled() {
+        toasts.set_login_prompt(None);
+    }
+    // 每次启动都访问账号服务器，检测在线状态
+    let _ = spawn_health_check(&server_cfg, &health_tx);
+    if let Some(acct) = account.as_ref() {
+        let _ = spawn_sync_achievements(acct, &ach.stats, &sync_tx);
+    }
 
     loop {
         // 尺寸变化后强制清屏重绘（不依赖 Resize 事件一定先到，兜底也能发现变化）
@@ -581,6 +598,8 @@ pub(super) fn event_loop(
                 Ok(acct) => {
                     let name = acct.username.clone();
                     let saved = server::save_account(&acct).map_err(|e| e.message);
+                    let _ = spawn_sync_achievements(&acct, &ach.stats, &sync_tx);
+                    toasts.clear_login_prompt();
                     account = Some(acct);
                     force_clear = true;
                     status = match saved {
@@ -704,11 +723,105 @@ pub(super) fn event_loop(
                 }
             }
         }
+        while let Ok(outcome) = health_rx.try_recv() {
+            let now = start.elapsed().as_secs_f32();
+            match outcome {
+                ServerHealthOutcome::Unconfigured => {
+                    server_online = Some(false);
+                    toasts.update_login_prompt_online(Some(false));
+                    toasts.push(
+                        "账号服务器",
+                        "尚未配置服务器地址，登录与云端功能不可用",
+                        NoticeKind::Warn,
+                        now,
+                    );
+                    if status.is_empty() {
+                        status = "账号服务器未配置 · 可在 Config/server.json 设置".to_string();
+                    }
+                }
+                ServerHealthOutcome::Online(info) => {
+                    server_online = Some(true);
+                    toasts.update_login_prompt_online(Some(true));
+                    toasts.push(
+                        "账号服务器在线",
+                        format!(
+                            "{} v{} · 登录 / 排行榜 / 崩溃上报可用",
+                            info.name, info.version
+                        ),
+                        NoticeKind::Success,
+                        now,
+                    );
+                }
+                ServerHealthOutcome::Offline(msg) => {
+                    server_online = Some(false);
+                    toasts.update_login_prompt_online(Some(false));
+                    toasts.push("账号服务器离线", msg, NoticeKind::Warn, now);
+                    if status.is_empty() {
+                        status = "账号服务器离线 · 云端功能暂不可用".to_string();
+                    }
+                }
+            }
+        }
+        while let Ok(res) = sync_rx.try_recv() {
+            let now = start.elapsed().as_secs_f32();
+            match res {
+                Ok(s) => toasts.push(
+                    "成就已同步",
+                    format!(
+                        "{} 分 · 排名 #{} / {} 位玩家",
+                        s.score, s.rank, s.total_players
+                    ),
+                    NoticeKind::Success,
+                    now,
+                ),
+                Err(e) => {
+                    if server_online != Some(false) {
+                        toasts.push("成就同步失败", e, NoticeKind::Error, now);
+                    }
+                }
+            }
+        }
+        while let Ok(res) = leaderboard_rx.try_recv() {
+            leaderboard_busy = false;
+            let now = start.elapsed().as_secs_f32();
+            match res {
+                Ok(page) => {
+                    status = "成就排行榜已加载".to_string();
+                    crate::modules::text_viewer::run(out, palette, "成就排行榜", &page)?;
+                    force_clear = true;
+                    last_input = Instant::now();
+                }
+                Err(e) => {
+                    status = format!("获取排行榜失败：{e}");
+                    toasts.push("获取排行榜失败", e, NoticeKind::Error, now);
+                }
+            }
+        }
+        while let Ok(res) = crash_rx.try_recv() {
+            crash_busy = false;
+            let now = start.elapsed().as_secs_f32();
+            match res {
+                Ok(id) => {
+                    status = format!("崩溃日志已上报（编号 #{id}）");
+                    toasts.push(
+                        "崩溃上报成功",
+                        format!("已上传到账号服务器 · 编号 #{id}"),
+                        NoticeKind::Success,
+                        now,
+                    );
+                }
+                Err(e) => {
+                    status = format!("崩溃上报失败：{e}");
+                    toasts.push("崩溃上报失败", e, NoticeKind::Error, now);
+                }
+            }
+        }
 
         // ===== 闲置 1 分钟自动进入屏保轮播（任意键返回） =====
         if login_dialog.is_none()
             && picker.is_none()
             && popup.is_none()
+            && !toasts.has_login_prompt()
             && last_input.elapsed() >= Duration::from_secs(60)
         {
             status.clear();
@@ -809,6 +922,39 @@ pub(super) fn event_loop(
                                 popup = Some(active);
                             }
                         } else {
+                        // 启动登录提示：Y 进登录、N 关闭、P 永久不再显示
+                        if login_dialog.is_none() && picker.is_none() && toasts.has_login_prompt() {
+                            if let KeyCode::Char(c) = key.code {
+                                match c.to_ascii_lowercase() {
+                                    'y' => {
+                                        toasts.clear_login_prompt();
+                                        let prefill = account.as_ref().map(|a| a.username.clone());
+                                        login_dialog = Some(LoginDialog::new(prefill.as_deref()));
+                                        status = "请登录账号（登录后可查看排行榜、上报崩溃）".to_string();
+                                        force_clear = true;
+                                        continue;
+                                    }
+                                    'n' => {
+                                        toasts.clear_login_prompt();
+                                        status = "已关闭启动登录提示（本次运行不再显示）".to_string();
+                                        force_clear = true;
+                                        continue;
+                                    }
+                                    'p' => {
+                                        toasts.clear_login_prompt();
+                                        status = match crate::config::set_login_prompt_disabled(true) {
+                                            Ok(()) => "已永久关闭启动登录提示".to_string(),
+                                            Err(e) => format!("保存登录提示设置失败：{e}"),
+                                        };
+                                        let now = start.elapsed().as_secs_f32();
+                                        toasts.push("登录提示", status.clone(), NoticeKind::Info, now);
+                                        force_clear = true;
+                                        continue;
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
                         if login_dialog.is_none()
                             && picker.is_none()
                             && konami_step(&mut konami_pos, key.code)
@@ -1022,6 +1168,11 @@ pub(super) fn event_loop(
                                 &mut login_dialog,
                                 &mut checking_update,
                                 &check_tx,
+                                &ach,
+                                &leaderboard_tx,
+                                &crash_tx,
+                                &mut leaderboard_busy,
+                                &mut crash_busy,
                                 &mut status,
                                 &mut toasts,
                                 start.elapsed().as_secs_f32(),
@@ -1083,6 +1234,11 @@ pub(super) fn event_loop(
                                             &mut login_dialog,
                                             &mut checking_update,
                                             &check_tx,
+                                            &ach,
+                                            &leaderboard_tx,
+                                            &crash_tx,
+                                            &mut leaderboard_busy,
+                                            &mut crash_busy,
                                             &mut status,
                                             &mut toasts,
                                             start.elapsed().as_secs_f32(),
@@ -1151,6 +1307,7 @@ pub(super) fn event_loop(
                                         "← / Space    收起分类".to_string(),
                                         "C            切换配色方案".to_string(),
                                         "U            下载已发现的新版本".to_string(),
+                                        "Y / N / P    启动登录提示：登录 / 关闭 / 永久不显示".to_string(),
                                         "Q / Esc      退出 Phosphor".to_string(),
                                         "无操作 60 秒自动进入闲置屏保".to_string(),
                                     ];

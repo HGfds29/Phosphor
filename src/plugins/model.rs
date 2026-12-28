@@ -43,6 +43,10 @@ pub(crate) enum Action {
     PluginCenter,
     /// 查看成就徽章与彩蛋说明
     Achievements,
+    /// 登录后同步成就并查看排行榜
+    Leaderboard,
+    /// 登录后上传本地崩溃日志
+    CrashReport,
 }
 
 impl Action {
@@ -61,6 +65,8 @@ impl Action {
             Action::CheckUpdate => " 更新 ",
             Action::PluginCenter => " 商店 ",
             Action::Achievements => " 成就 ",
+            Action::Leaderboard => " 排行 ",
+            Action::CrashReport => " 上报 ",
         }
     }
 }

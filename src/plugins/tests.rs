@@ -40,7 +40,7 @@ use super::registry::{Registry, builtin_categories};
                 assert!(ids.insert(id.to_string()), "内置条目 id 重复：{id}");
             }
         }
-        assert_eq!(total, 21);
+        assert_eq!(total, 23);
     }
 
     #[test]

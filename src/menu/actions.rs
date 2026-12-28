@@ -16,7 +16,9 @@ use crate::server::{self, Account};
 use crate::ui::{queue_clear_screen, terminal_cols_rows};
 
 use super::notify::{NoticeKind, ToastCenter};
-use super::state::{LoginDialog, spawn_update_check};
+use super::state::{
+    LoginDialog, read_crash_log, spawn_crash_report, spawn_leaderboard, spawn_update_check,
+};
 
 /// 执行菜单项/插件热键对应的动作；Builtin/Text 占满屏幕运行，Command 临时退出菜单执行
 pub(super) fn execute_action(
@@ -132,6 +134,12 @@ pub(super) fn execute_action(
                 &view.render_page(),
             )?;
         }
+        Action::Leaderboard => {
+            *status = "请在主菜单选择「成就排行榜」".to_string();
+        }
+        Action::CrashReport => {
+            *status = "请在主菜单选择「崩溃上报」".to_string();
+        }
     }
     Ok(())
 }
@@ -144,6 +152,11 @@ pub(super) fn handle_online_action(
     login_dialog: &mut Option<LoginDialog>,
     checking_update: &mut bool,
     check_tx: &mpsc::Sender<Result<github::UpdateCheck, github::GitHubError>>,
+    ach: &crate::achievements::Achievements,
+    leaderboard_tx: &mpsc::Sender<Result<String, String>>,
+    crash_tx: &mpsc::Sender<Result<u64, String>>,
+    leaderboard_busy: &mut bool,
+    crash_busy: &mut bool,
     status: &mut String,
     toasts: &mut ToastCenter,
     now: f32,
@@ -180,6 +193,58 @@ pub(super) fn handle_online_action(
                 *status = "正在从 GitHub 检查更新…".to_string();
             } else {
                 *status = "无法启动更新检查线程".to_string();
+            }
+            true
+        }
+        Action::Leaderboard => {
+            let Some(acct) = account.as_ref() else {
+                *status = "请先登录账号后再查看成就排行榜".to_string();
+                toasts.push(
+                    "需要登录账号",
+                    "成就排行榜需要登录账号，可按 Y 快速登录",
+                    NoticeKind::Warn,
+                    now,
+                );
+                return true;
+            };
+            if *leaderboard_busy {
+                *status = "正在同步成就并获取排行榜…".to_string();
+            } else if spawn_leaderboard(acct, &ach.stats, leaderboard_tx) {
+                *leaderboard_busy = true;
+                *status = "正在同步成就并获取排行榜…".to_string();
+            } else {
+                *status = "无法启动排行榜线程".to_string();
+            }
+            true
+        }
+        Action::CrashReport => {
+            let Some(acct) = account.as_ref() else {
+                *status = "请先登录账号后再使用崩溃上报".to_string();
+                toasts.push(
+                    "需要登录账号",
+                    "崩溃上报需要登录账号，可按 Y 快速登录",
+                    NoticeKind::Warn,
+                    now,
+                );
+                return true;
+            };
+            if *crash_busy {
+                *status = "正在上报崩溃日志…".to_string();
+            } else if let Some((message, body)) = read_crash_log(40_000) {
+                if spawn_crash_report(acct, message, body, crash_tx) {
+                    *crash_busy = true;
+                    *status = "正在上报崩溃日志…".to_string();
+                } else {
+                    *status = "无法启动崩溃上报线程".to_string();
+                }
+            } else {
+                *status = "暂无本地崩溃日志；登录状态下崩溃会自动上报".to_string();
+                toasts.push(
+                    "崩溃上报",
+                    "暂无本地崩溃日志（登录状态下崩溃会自动上报）",
+                    NoticeKind::Info,
+                    now,
+                );
             }
             true
         }

@@ -64,6 +64,8 @@ fn builtin_providers() -> HashSet<String> {
         "server",
         "server_login",
         "server_logout",
+        "leaderboard",
+        "crash_report",
         "check_update",
         "palette_picker",
     ]
@@ -249,8 +251,20 @@ pub(crate) fn builtin_categories() -> Vec<MenuCategory> {
                 builtin_item(
                     "server_login",
                     "账号登录",
-                    "登录或注册 Phosphor 服务器账号（仅账号功能）",
+                    "登录或注册 Phosphor 账号（解锁成就排行与崩溃上报）",
                     Action::ServerLogin,
+                ),
+                builtin_item(
+                    "leaderboard",
+                    "成就排行榜",
+                    "同步本机成就到账号并查看全球排行榜（需登录）",
+                    Action::Leaderboard,
+                ),
+                builtin_item(
+                    "crash_report",
+                    "崩溃上报",
+                    "上传本地崩溃日志；登录状态下崩溃会自动上报（需登录）",
+                    Action::CrashReport,
                 ),
                 builtin_item(
                     "server_logout",

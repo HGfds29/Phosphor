@@ -155,17 +155,20 @@ impl Stats {
         }
     }
 
-    pub fn to_json(&self) -> String {
+    pub fn to_value(&self) -> Value {
         let used: Vec<&String> = self.used_modules.iter().collect();
-        serde_json::to_string_pretty(&json!({
+        json!({
             "used_modules": used,
             "total_runs": self.total_runs,
             "konami": self.konami,
             "screensaver": self.screensaver,
             "split_view": self.split_view,
             "seasonal": self.seasonal,
-        }))
-        .unwrap_or_else(|_| "{}".into())
+        })
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(&self.to_value()).unwrap_or_else(|_| "{}".into())
     }
 }
 

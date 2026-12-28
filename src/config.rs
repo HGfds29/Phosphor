@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 /// 默认配置文件内容
 const DEFAULT_CONFIG: &str = r#"# Phosphor 配置文件（首次运行时自动生成）
-version = "0.2.2.5.0009"
+version = "0.3.0.0.0010"
 
 # 配色方案：random 表示每次启动随机
 palette = "random"
@@ -36,6 +36,31 @@ pub fn ensure_config_dir() -> io::Result<PathBuf> {
         std::fs::create_dir_all(&dir)?;
     }
     Ok(dir)
+}
+
+/// 登录提示是否已被用户选择「永久不再显示」
+pub fn login_prompt_disabled() -> bool {
+    let Some(path) = config_dir().map(|d| d.join("login_prompt.json")) else {
+        return false;
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|v| v.get("disabled").and_then(serde_json::Value::as_bool))
+        .unwrap_or(false)
+}
+
+/// 写入登录提示的永久开关（disabled=true 表示以后启动不再提示）
+pub fn set_login_prompt_disabled(disabled: bool) -> io::Result<()> {
+    let dir = ensure_config_dir()?;
+    let path = dir.join("login_prompt.json");
+    let body = serde_json::json!({ "disabled": disabled });
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&body).unwrap_or_else(|_| "{}".into()),
+    )
 }
 
 /// 确保默认配置文件存在（不存在就写入默认内容）

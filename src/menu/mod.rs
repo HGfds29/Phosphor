@@ -39,6 +39,9 @@ pub fn run(banner: &str, palette: &'static Palette, registry: Registry) -> io::R
     std::panic::set_hook(Box::new(move |info| {
         let _ = execute!(io::stdout(), Show, LeaveAlternateScreen);
         let _ = terminal::disable_raw_mode();
+        let info_text = format!("{info}");
+        let backtrace = std::backtrace::Backtrace::force_capture().to_string();
+        let mut logged = false;
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
                 let cfg = dir.join("Config");
@@ -54,9 +57,26 @@ pub fn run(banner: &str, palette: &'static Palette, registry: Registry) -> io::R
                         .map(|d| d.as_secs())
                         .unwrap_or(0);
                     let _ = writeln!(f, "==== panic @ unix {now} ====");
-                    let _ = writeln!(f, "{info}");
-                    let _ = writeln!(f, "{}", std::backtrace::Backtrace::force_capture());
+                    let _ = writeln!(f, "{info_text}");
+                    let _ = writeln!(f, "{backtrace}");
+                    logged = true;
                 }
+            }
+        }
+        // 登录状态下自动上报崩溃到账号服务器；最多阻塞 4 秒，避免退出时卡死
+        if logged {
+            let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+            let msg = info_text.clone();
+            let bt = backtrace.clone();
+            let spawned = std::thread::Builder::new()
+                .name("phosphor-crash-report".into())
+                .spawn(move || {
+                    let _ = crate::server::report_crash_if_logged_in(&msg, &bt);
+                    let _ = done_tx.send(());
+                })
+                .is_ok();
+            if spawned {
+                let _ = done_rx.recv_timeout(std::time::Duration::from_secs(4));
             }
         }
         prev_hook(info);
