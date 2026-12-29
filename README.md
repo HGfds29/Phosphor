@@ -1,6 +1,6 @@
 # Phosphor
 
-Phosphor 是一个赛博风 Rust 终端整合包 / 模块切换器：全屏 TUI 菜单、实时音频可视化、歌词同步、Braille 点阵视觉模块、插件系统（JSON / DLL）、成就与限时配色。
+Phosphor 是一个赛博风 Rust 终端整合包 / 模块切换器：全屏 TUI 菜单、实时音频可视化、歌词同步、Braille 点阵视觉模块、DLL 原生插件系统、成就与限时配色。
 
 > 开源版本**不内置任何服务器地址**、账号或密钥。`Config/`、`target/` 与本地构建配置均已被 `.gitignore` 排除，不会提交到仓库。
 
@@ -38,7 +38,7 @@ Phosphor 是一个赛博风 Rust 终端整合包 / 模块切换器：全屏 TUI 
 | 实用工具 | 多模块分屏画廊 | 2×2 赛博驾驶舱 / 左右双屏，多模块同屏实时运行 |
 | 实用工具 | 闲置屏保轮播 | 无操作自动轮播赛博之眼 / 曲速星环 / 3D 线框 / 数字雨，任意键返回 |
 
-内置分类固定为：`视觉特效`、`模拟互动`、`实用工具`、`外观设置`、`在线服务`；默认示例插件放在 `帮助与示例`。
+内置分类固定为：`视觉特效`、`模拟互动`、`实用工具`、`外观设置`、`在线服务`；插件条目可追加自己的分类。
 
 ### 弹窗与右下角小提示
 - 主菜单按 `?` 打开「快捷键与帮助」居中弹窗，按 `Enter` / `Esc` / `Space` / `Q` 关闭
@@ -51,24 +51,24 @@ Phosphor 是一个赛博风 Rust 终端整合包 / 模块切换器：全屏 TUI 
 - 隐藏内容请自行探索，这里不剧透
 
 ### 插件系统
-- 在可执行文件同目录的 `Config/plugins/` 放置 JSON 或 DLL 插件
-- 插件可自定义分类、菜单条目、主题覆盖、热键与动作
+- 插件只支持 DLL 原生插件：把 `.dll` 放到可执行文件同目录的 `Config/plugins/`；旧的 `.json` 插件文件已停用并被忽略
+- 插件通过 `phosphor_plugin_manifest` 导出 UTF-8 JSON manifest，可自定义分类、菜单条目、主题覆盖、热键与动作
 - 动作支持：内置模块、文本阅读、外部命令、打开链接、DLL 调用、DLL 自绘全屏模块、插件中心、成就徽章页面
 - 支持模块依赖：`requires` / `depends_on` / `dependencies`（字符串或数组）
   - 插件级依赖缺失：跳过整个插件并报错
   - 条目级依赖缺失：只跳过该条目并报错
   - 支持依赖链、循环依赖检测、目标禁用报错，错误写入 `Config/plugins/errors.log`
-- 首次启动会在 `Config/plugins/` 生成 `README.txt` 与示例插件
+- 首次启动会在 `Config/plugins/` 生成 `README.txt`（DLL 插件 ABI、manifest 字段与 Rust 模板），不再生成 JSON 示例插件
 
 ### GitHub 更新与插件分发
 新版本检查、下载与插件分发全部走 GitHub 仓库 [`HGfds29/Phosphor`](https://github.com/HGfds29/Phosphor)，不再经过账号服务器：
 
 - **检查更新**：主菜单「在线服务 → 检查更新（GitHub）」读取仓库 Latest Release，自动选择 Windows `.exe` 附件，发现新版本后按 `U` 下载到 `Config/updates/`
-- **插件中心**：主菜单「在线服务 → 插件中心（GitHub）」读取仓库 `main` 分支的 [`plugin-repo/index.json`](plugin-repo/index.json)，支持浏览、从 GitHub 安装 / 更新 JSON 或 DLL 插件，以及卸载已安装插件
-- 安全限制：插件只允许从 GitHub 域名下载，文件名禁止路径穿越，仅接受 `.json` / `.dll`，限制 20 MB，支持 `sha256` 校验
+- **插件中心**：主菜单「在线服务 → 插件中心（GitHub）」读取仓库 `main` 分支的 [`plugin-repo/index.json`](plugin-repo/index.json)，支持浏览、从 GitHub 安装 / 更新 / 卸载 DLL 插件
+- 安全限制：插件只允许从 GitHub 域名下载，文件名禁止路径穿越，仅接受 `.dll`，限制 20 MB，支持 `sha256` 校验
 - **自动发布**：推送到 `main` 且更新了 `src/version.rs` 时，GitHub Actions 在 `windows-latest` 执行 `cargo build --release --locked`，自动创建 tag `v<APP_VERSION>` 的 Release 并上传 `Phosphor.exe`
 - 版本号取自 `src/version.rs` 的 `APP_VERSION`；发布资产命名为 `Phosphor.exe`，更新器会自动选择
-- 本仓库的 [`plugin-repo/`](plugin-repo/) 提供插件索引格式与示例插件；新增插件只需上传文件并更新 `index.json`，完整 JSON / DLL 官方插件发布流程见 [`plugin-repo/PUBLISHING.md`](plugin-repo/PUBLISHING.md)
+- 本仓库的 [`plugin-repo/`](plugin-repo/) 是官方插件仓库（当前 5 个插件全部为 DLL）；新增插件只需上传 `.dll` 并更新 `index.json`，完整 DLL 官方插件发布流程与 ABI 说明见 [`plugin-repo/PUBLISHING.md`](plugin-repo/PUBLISHING.md)
 
 ### 账号服务器（可选：账号登录、成就排行榜、崩溃上报）
 开源仓库不包含服务器地址。账号与云端功能需要自行配置 Phosphor-Server：

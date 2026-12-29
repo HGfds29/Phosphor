@@ -1,0 +1,18 @@
+[package]
+name = "sys-admin-kit"
+version = "1.0.0"
+edition = "2024"
+description = "Phosphor 官方 DLL 插件：极客运维箱"
+authors = ["HGfds29"]
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[workspace]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

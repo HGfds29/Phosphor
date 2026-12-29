@@ -1,4 +1,4 @@
-//! JSON 插件 / DLL manifest 解析：条目、热键、动作与颜色字段。
+//! DLL manifest 解析：条目、热键、动作与颜色字段。
 
 use crossterm::event::KeyCode;
 use serde_json::Value;
@@ -180,7 +180,7 @@ fn parse_action(v: &Value, default_title: &str, dll_index: Option<usize>) -> Res
         "achievements" | "badges" => Ok(Action::Achievements),
         "dll" => {
             let plugin = dll_index
-                .ok_or("JSON 插件不能使用 dll 动作；dll 动作只能由 DLL 插件 manifest 提供")?;
+                .ok_or("manifest 未绑定 DLL，不能使用 dll 动作；dll 动作只能由 DLL 插件 manifest 提供")?;
             let id = str_field(obj, "id")
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
@@ -190,7 +190,7 @@ fn parse_action(v: &Value, default_title: &str, dll_index: Option<usize>) -> Res
         }
         "dll_module" => {
             let plugin = dll_index.ok_or(
-                "JSON 插件不能使用 dll_module 动作；dll_module 只能由 DLL 插件 manifest 提供",
+                "manifest 未绑定 DLL，不能使用 dll_module 动作；dll_module 只能由 DLL 插件 manifest 提供",
             )?;
             let id = str_field(obj, "id")
                 .map(str::trim)

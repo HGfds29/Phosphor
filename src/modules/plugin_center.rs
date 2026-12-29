@@ -1,5 +1,5 @@
-//! 在线插件中心：从 GitHub 读取插件索引，下载 JSON / DLL 插件到 Config/plugins，并支持卸载。
-//! 插件分发完全走 GitHub，不再经过 Phosphor 服务器。
+//! 在线插件中心：从 GitHub 读取插件索引，只下载 DLL 插件到 Config/plugins，并支持卸载。
+//! 旧的 JSON 插件已停用；插件分发完全走 GitHub，不再经过 Phosphor 服务器。
 
 use std::fs;
 use std::io::{self, Write};
@@ -59,7 +59,7 @@ fn safe_plugin_file_name(file: &str) -> bool {
         return false;
     }
     let lower = file.to_ascii_lowercase();
-    (lower.ends_with(".json") || lower.ends_with(".dll")) && !lower.starts_with('.')
+    lower.ends_with(".dll") && !lower.starts_with('.')
 }
 
 fn parse_catalog(text: &str) -> Result<Catalog, String> {
@@ -91,8 +91,7 @@ fn parse_catalog(text: &str) -> Result<Catalog, String> {
             && !name.is_empty()
             && safe_plugin_file_name(&file)
             && github::is_github_download_url(&url)
-            && (url.to_ascii_lowercase().ends_with(".json")
-                || url.to_ascii_lowercase().ends_with(".dll")
+            && (url.to_ascii_lowercase().ends_with(".dll")
                 || url.contains("/releases/download/"));
         if !valid {
             cat.skipped += 1;
@@ -142,18 +141,11 @@ fn validate_payload(file: &str, bytes: &[u8], sha256: Option<&str>) -> Result<()
         }
     }
     let lower = file.to_ascii_lowercase();
-    if lower.ends_with(".json") {
-        let v: Value = serde_json::from_slice(bytes)
-            .map_err(|e| format!("插件 JSON 无效：{e}"))?;
-        if !v.is_object() {
-            return Err("插件 JSON 顶层必须是对象".into());
-        }
-    } else if lower.ends_with(".dll") {
-        if bytes.len() < 2 || &bytes[..2] != b"MZ" {
-            return Err("下载到的 DLL 不是有效的 Windows PE 文件".into());
-        }
-    } else {
-        return Err("不支持的插件文件类型".into());
+    if !lower.ends_with(".dll") {
+        return Err("只支持 DLL 插件，JSON 插件已停用".into());
+    }
+    if bytes.len() < 2 || &bytes[..2] != b"MZ" {
+        return Err("下载到的 DLL 不是有效的 Windows PE 文件".into());
     }
     Ok(())
 }
@@ -308,7 +300,7 @@ fn draw_frame(
                 String::new()
             };
             format!(
-                "分发源：GitHub · {}/plugin-repo · 共 {} 个插件{}",
+                "分发源：GitHub · {}/plugin-repo · 仅 DLL · 共 {} 个插件{}",
                 github::GITHUB_REPO,
                 c.plugins.len(),
                 skipped
@@ -413,7 +405,7 @@ fn draw_frame(
         rows - 3,
         &format!("{}{}", fg(accent), truncate_width(&detail, inner_w.saturating_sub(2))),
     );
-    let hint = " ↑↓ 选择   Enter 安装/更新   U / Delete 卸载   R 刷新   Q/Esc 返回   安装后菜单自动刷新";
+    let hint = " ↑↓ 选择   Enter 安装/更新 DLL   U / Delete 卸载   R 刷新   Q/Esc 返回   安装后菜单自动刷新";
     put_at(
         &mut buf,
         2,
@@ -554,28 +546,28 @@ mod tests {
             "schema": 1,
             "plugins": [
                 {
-                    "id": "cyber-quotes",
-                    "name": "赛博语录",
+                    "id": "old-json",
+                    "name": "旧 JSON 插件",
                     "version": "1.0.0",
-                    "author": "HGfds29",
-                    "category": "文本",
-                    "description": "随机显示一句赛博朋克风格台词",
-                    "file": "cyber_quotes.json",
-                    "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/cyber_quotes.json",
-                    "sha256": "a".repeat(64)
+                    "file": "old_json.json",
+                    "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/old_json.json"
                 },
                 {
                     "id": "evil",
                     "name": "坏插件",
-                    "file": "../evil.json",
-                    "url": "https://example.com/evil.json"
+                    "file": "../evil.dll",
+                    "url": "https://example.com/evil.dll"
                 },
                 {
                     "id": "dll-demo",
                     "name": "DLL 示例",
                     "version": "2.0.0",
+                    "author": "HGfds29",
+                    "category": "原生视觉",
+                    "description": "原生 DLL 插件",
                     "file": "demo.dll",
-                    "url": "https://github.com/HGfds29/Phosphor/releases/download/v1/demo.dll"
+                    "url": "https://github.com/HGfds29/Phosphor/releases/download/v1/demo.dll",
+                    "sha256": "a".repeat(64)
                 }
             ]
         })
@@ -583,42 +575,41 @@ mod tests {
     }
 
     #[test]
-    fn parses_catalog_and_filters_unsafe_entries() {
+    fn parses_catalog_and_filters_unsafe_and_json_entries() {
         let cat = parse_catalog(&sample_catalog_text()).unwrap();
-        assert_eq!(cat.plugins.len(), 2);
-        assert_eq!(cat.skipped, 1);
-        let first = &cat.plugins[0];
-        assert_eq!(first.id, "cyber-quotes");
-        assert_eq!(first.category, "文本");
-        assert_eq!(first.sha256.as_ref().unwrap().len(), 64);
-        let dll = &cat.plugins[1];
+        assert_eq!(cat.plugins.len(), 1);
+        assert_eq!(cat.skipped, 2);
+        let dll = &cat.plugins[0];
+        assert_eq!(dll.id, "dll-demo");
         assert_eq!(dll.file, "demo.dll");
+        assert_eq!(dll.category, "原生视觉");
+        assert_eq!(dll.sha256.as_ref().unwrap().len(), 64);
         assert!(dll.url.starts_with("https://github.com/"));
     }
 
     #[test]
-    fn safe_file_name_blocks_traversal_and_other_extensions() {
-        assert!(safe_plugin_file_name("foo.json"));
+    fn safe_file_name_only_allows_dll() {
+        assert!(!safe_plugin_file_name("foo.json"));
         assert!(safe_plugin_file_name("my-plugin_1.dll"));
-        assert!(!safe_plugin_file_name("../foo.json"));
-        assert!(!safe_plugin_file_name("a/b.json"));
-        assert!(!safe_plugin_file_name("a\\b.json"));
+        assert!(safe_plugin_file_name("MY-PLUGIN.DLL"));
+        assert!(!safe_plugin_file_name("../foo.dll"));
+        assert!(!safe_plugin_file_name("a/b.dll"));
+        assert!(!safe_plugin_file_name("a\\b.dll"));
         assert!(!safe_plugin_file_name("evil.exe"));
-        assert!(!safe_plugin_file_name(".hidden.json"));
-        assert!(!safe_plugin_file_name("中文.json"));
+        assert!(!safe_plugin_file_name(".hidden.dll"));
+        assert!(!safe_plugin_file_name("中文.dll"));
     }
 
     #[test]
-    fn validate_payload_checks_json_dll_and_sha256() {
+    fn validate_payload_accepts_only_dll_and_checks_sha256() {
+        let dll_ok = b"MZ\x90\x00";
         let json_ok = br#"{"id":"x","name":"X"}"#;
-        assert!(validate_payload("x.json", json_ok, None).is_ok());
-        assert!(validate_payload("x.json", b"not json", None).is_err());
-        assert!(validate_payload("x.json", b"[]", None).is_err());
-        assert!(validate_payload("x.dll", b"MZ\x90\x00", None).is_ok());
+        assert!(validate_payload("x.json", json_ok, None).is_err());
         assert!(validate_payload("x.dll", b"nope", None).is_err());
-        let sha = github::sha256_hex(json_ok);
-        assert!(validate_payload("x.json", json_ok, Some(&sha)).is_ok());
-        assert!(validate_payload("x.json", json_ok, Some(&"0".repeat(64))).is_err());
+        assert!(validate_payload("x.dll", dll_ok, None).is_ok());
+        let sha = github::sha256_hex(dll_ok);
+        assert!(validate_payload("x.dll", dll_ok, Some(&sha)).is_ok());
+        assert!(validate_payload("x.dll", dll_ok, Some(&"0".repeat(64))).is_err());
     }
 
     #[test]
@@ -629,23 +620,23 @@ mod tests {
         assert_eq!(cat.skipped, 0, "plugin-repo/index.json 不应有被跳过的条目");
         assert!(!cat.plugins.is_empty());
         for entry in &cat.plugins {
+            assert!(entry.file.ends_with(".dll"), "官方插件必须是 DLL：{}", entry.file);
             let bytes = fs::read(root.join(&entry.file)).unwrap();
             let actual = github::sha256_hex(&bytes);
             assert_eq!(entry.sha256.as_deref(), Some(actual.as_str()), "{} 的 sha256 不匹配", entry.file);
-            let plugin: Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(plugin.get("id").and_then(Value::as_str), Some(entry.id.as_str()));
+            assert!(validate_payload(&entry.file, &bytes, entry.sha256.as_deref()).is_ok());
         }
     }
 
     #[test]
-    fn install_and_uninstall_json_plugin_locally() {
+    fn uninstall_dll_plugin_locally() {
         let dir = std::env::temp_dir().join(format!(
             "phosphor_plugin_center_test_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let body = br#"{"id":"local-test","name":"Local"}"#;
+        let body = b"MZ\x90\x00";
         let entry = PluginEntry {
             id: "local-test".into(),
             name: "Local".into(),
@@ -653,8 +644,8 @@ mod tests {
             author: "t".into(),
             category: "t".into(),
             description: "".into(),
-            file: "local_test.json".into(),
-            url: "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/local_test.json".into(),
+            file: "local_test.dll".into(),
+            url: "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/local_test.dll".into(),
             sha256: Some(github::sha256_hex(body)),
         };
         // 不走网络的写入路径验证：直接写文件后卸载
@@ -681,9 +672,9 @@ mod tests {
         let mut out2 = Vec::new();
         draw_frame(&mut out2, pal, &ui, 90, 26, 0.0, true).unwrap();
         let text2 = String::from_utf8_lossy(&out2);
-        assert!(text2.contains("赛博语录"));
+        assert!(text2.contains("DLL 示例"));
         assert!(text2.contains("未安装"));
-        assert!(text2.contains("HGfds29/Phosphor"));
+        assert!(text2.contains("仅 DLL"));
 
         ui.state = LoadState::Error("网络断了".into());
         let mut out3 = Vec::new();

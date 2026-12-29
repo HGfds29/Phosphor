@@ -5,12 +5,12 @@ use std::path::PathBuf;
 
 /// 默认配置文件内容
 const DEFAULT_CONFIG: &str = r#"# Phosphor 配置文件（首次运行时自动生成）
-version = "0.3.2.3.0016"
+version = "0.3.3.0.0017"
 
 # 配色方案：random 表示每次启动随机
 palette = "random"
 
-# 插件放在 Config/plugins/*.json，详见 Config/plugins/README.txt
+# 插件只支持 DLL，放在 Config/plugins/*.dll，详见 Config/plugins/README.txt
 "#;
 
 /// 当前 exe 所在目录

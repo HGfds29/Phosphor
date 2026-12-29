@@ -5,7 +5,7 @@ use crossterm::event::KeyCode;
 
 use crate::color::{self, Rgb};
 
-use super::defaults::{DEFAULT_EXAMPLE, ensure_default_files};
+use super::defaults::ensure_default_files;
 use super::manifest::parse_hex_color;
 use super::model::Action;
 use super::registry::{Registry, builtin_categories};
@@ -17,12 +17,44 @@ use super::registry::{Registry, builtin_categories};
     }
 
     #[test]
-    fn default_example_parses_without_errors() {
-        let r = Registry::from_sources(vec![("example.json".into(), DEFAULT_EXAMPLE.into())]);
+    fn official_plugin_repo_dlls_load_without_errors() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-repo");
+        let r = Registry::load_from_dir(&dir);
         assert!(r.errors.is_empty(), "errors = {:?}", r.errors);
-        assert!(r.categories.iter().any(|c| c.name == "帮助与示例"));
-        assert_eq!(r.hotkeys.len(), 1);
-        assert_eq!(r.hotkeys[0].key, "f2");
+        assert_eq!(r.plugins.len(), 5, "plugins = {:?}", r.plugins);
+        for id in [
+            "cyber-quotes",
+            "dev-toolbox",
+            "star-sandbox",
+            "sys-admin-kit",
+            "neon-ronin",
+        ] {
+            assert!(
+                r.plugins.iter().any(|p| p.contains(id)),
+                "缺少官方插件 {id}：{:?}",
+                r.plugins
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_json_plugin_files_are_ignored() {
+        let dir = std::env::temp_dir().join(format!(
+            "phosphor-plugin-legacy-json-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("legacy.json"),
+            r#"{"id":"legacy","name":"旧插件","items":[{"category":"旧分类","name":"旧条目","action":{"type":"text","content":"x"}}]}"#,
+        )
+        .unwrap();
+        let r = Registry::load_from_dir(&dir);
+        assert!(r.errors.is_empty(), "errors = {:?}", r.errors);
+        assert!(r.plugins.is_empty());
+        assert!(r.categories.iter().all(|c| c.name != "旧分类"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -166,17 +198,17 @@ use super::registry::{Registry, builtin_categories};
     }
 
     #[test]
-    fn json_plugins_cannot_use_dll_actions_but_dll_manifest_can() {
+    fn manifest_without_dll_context_cannot_use_dll_actions_but_dll_manifest_can() {
         let mut bad = Registry::empty();
         bad.apply_source(
-            "bad.json",
+            "bad-manifest",
             r#"{"items":[
                 {"name":"x","action":{"type":"dll","id":"hello"}},
                 {"name":"y","action":{"type":"dll_module","id":"clock"}}
             ]}"#,
         );
-        assert!(bad.errors.iter().any(|e| e.contains("JSON 插件不能使用 dll 动作")));
-        assert!(bad.errors.iter().any(|e| e.contains("JSON 插件不能使用 dll_module 动作")));
+        assert!(bad.errors.iter().any(|e| e.contains("manifest 未绑定 DLL，不能使用 dll 动作")));
+        assert!(bad.errors.iter().any(|e| e.contains("manifest 未绑定 DLL，不能使用 dll_module 动作")));
         assert!(bad.categories.iter().all(|c| c.name != "插件"));
         assert!(bad.invoke_dll(0, "hello").contains("未加载"));
 
@@ -425,7 +457,7 @@ use super::registry::{Registry, builtin_categories};
     }
 
     #[test]
-    fn ensure_default_files_writes_readme_and_valid_example() {
+    fn ensure_default_files_writes_dll_only_readme() {
         let dir = std::env::temp_dir().join(format!(
             "phosphor-plugin-test-{}",
             std::process::id()
@@ -434,14 +466,17 @@ use super::registry::{Registry, builtin_categories};
         fs::create_dir_all(&dir).unwrap();
         ensure_default_files(&dir).unwrap();
         let readme = fs::read_to_string(dir.join("README.txt")).unwrap();
-        let example = fs::read_to_string(dir.join("example.json")).unwrap();
+        assert!(readme.contains("当前仅支持 DLL 原生插件"));
         assert!(readme.contains("theme") && readme.contains("hotkeys"));
         assert!(readme.contains("phosphor_plugin_module_render"));
-        let parsed = Registry::from_sources(vec![("example.json".into(), example)]);
-        assert!(parsed.errors.is_empty(), "errors = {:?}", parsed.errors);
-        // 已有文件不覆盖
-        fs::write(dir.join("example.json"), "{}").unwrap();
+        assert!(!dir.join("example.json").exists(), "不再生成 JSON 示例插件");
+        // 用户自定义 README 不覆盖
+        fs::write(dir.join("README.txt"), "my custom readme").unwrap();
         ensure_default_files(&dir).unwrap();
-        assert_eq!(fs::read_to_string(dir.join("example.json")).unwrap(), "{}");
+        assert_eq!(fs::read_to_string(dir.join("README.txt")).unwrap(), "my custom readme");
+        // 旧版自动生成的 README 会自动升级为 DLL-only
+        fs::write(dir.join("README.txt"), "Phosphor 插件说明\n旧版说明\n").unwrap();
+        ensure_default_files(&dir).unwrap();
+        assert!(fs::read_to_string(dir.join("README.txt")).unwrap().contains("当前仅支持 DLL 原生插件"));
         let _ = fs::remove_dir_all(&dir);
     }

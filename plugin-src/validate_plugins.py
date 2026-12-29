@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""校验 plugin-repo/ 官方插件索引与插件文件是否符合 PUBLISHING.md 及客户端解析规则。
+"""校验 plugin-repo/ 官方 DLL 插件索引与插件文件是否符合 PUBLISHING.md 及客户端解析规则。
+
+Phosphor 已停用 JSON 插件：索引只允许 .dll；若 plugin-src/<id>/manifest.json 存在，
+也会校验其中声明的菜单、动作、热键、主题、依赖与 ID 冲突。
 
 用法（在仓库根目录或任意目录执行）：
     python plugin-src/validate_plugins.py
@@ -128,7 +131,7 @@ def validate_action(act, where: str, is_dll: bool, errors: list[str]) -> None:
         pass
     elif ty in ("dll", "dll_module"):
         if not is_dll:
-            errors.append(f"{where}: JSON 插件不能使用 {ty} 动作")
+            errors.append(f"{where}: manifest 未绑定 DLL，不能使用 {ty} 动作")
         if not str(act.get("id", "")).strip():
             errors.append(f"{where}: {ty} 动作缺少 id")
     else:
@@ -219,14 +222,14 @@ def main() -> int:
         fname = str(e.get("file", ""))
         if len(fname) > 80 or ".." in fname or "/" in fname or "\\" in fname or fname.startswith(".") or not SAFE_FILE_RE.match(fname):
             errors.append(f"{label}: 文件名不安全 {fname!r}")
-        if not (fname.endswith(".json") or fname.endswith(".dll")):
-            errors.append(f"{label}: 文件扩展名只能是 .json 或 .dll")
+        if not fname.endswith(".dll"):
+            errors.append(f"{label}: 文件扩展名只能是 .dll（JSON 插件已停用）")
 
         url = urlparse(str(e.get("url", "")))
         if url.scheme != "https" or (url.hostname or "") not in ALLOWED_HOSTS:
             errors.append(f"{label}: url 域名不在白名单 {e.get('url')}")
-        if not (url.path.endswith(".json") or url.path.endswith(".dll") or "/releases/download/" in url.path):
-            errors.append(f"{label}: url 路径需以 .json/.dll 结尾或包含 /releases/download/")
+        if not (url.path.endswith(".dll") or "/releases/download/" in url.path):
+            errors.append(f"{label}: url 路径需以 .dll 结尾或包含 /releases/download/")
 
         local = REPO_DIR / fname
         if not local.exists():
@@ -242,28 +245,32 @@ def main() -> int:
         elif idx_sha != sha:
             errors.append(f"{label}: sha256 不一致（index={idx_sha} 实际={sha}）")
 
-        is_dll = fname.endswith(".dll")
-        if is_dll:
-            if data[:2] != b"MZ":
-                errors.append(f"{label}: DLL 缺少 MZ 头")
-            elif len(data) >= 0x40:
-                pe_off = struct.unpack_from("<I", data, 0x3C)[0]
-                if data[pe_off:pe_off + 4] != b"PE\0\0":
-                    errors.append(f"{label}: PE 签名无效")
-                else:
-                    machine = struct.unpack_from("<H", data, pe_off + 4)[0]
-                    if machine != 0x8664:
-                        errors.append(f"{label}: DLL 不是 x64 架构（Machine=0x{machine:04x}）")
-        else:
-            obj = json.loads(data.decode("utf-8"))
+        if data[:2] != b"MZ":
+            errors.append(f"{label}: DLL 缺少 MZ 头")
+        elif len(data) >= 0x40:
+            pe_off = struct.unpack_from("<I", data, 0x3C)[0]
+            if data[pe_off:pe_off + 4] != b"PE\0\0":
+                errors.append(f"{label}: PE 签名无效")
+            else:
+                machine = struct.unpack_from("<H", data, pe_off + 4)[0]
+                if machine != 0x8664:
+                    errors.append(f"{label}: DLL 不是 x64 架构（Machine=0x{machine:04x}）")
+
+        source_manifest = ROOT / "plugin-src" / pid / "manifest.json"
+        if source_manifest.exists():
+            try:
+                obj = json.loads(source_manifest.read_text(encoding="utf-8"))
+            except Exception as exc:
+                errors.append(f"{label}: 源码 manifest 解析失败：{exc}")
+                continue
             if not isinstance(obj, dict):
-                errors.append(f"{label}: JSON 插件顶层必须是对象")
+                errors.append(f"{label}: 源码 manifest 顶层必须是对象")
                 continue
             if obj.get("id") and obj["id"] != pid:
-                errors.append(f"{label}: 插件内 id={obj['id']!r} 与索引 id={pid!r} 不一致")
+                errors.append(f"{label}: manifest id={obj['id']!r} 与索引 id={pid!r} 不一致")
             if obj.get("version") and obj["version"] != e.get("version"):
-                errors.append(f"{label}: 插件内 version={obj.get('version')} 与索引 version={e.get('version')} 不一致")
-            manifests.append((label, obj, False))
+                errors.append(f"{label}: manifest version={obj.get('version')} 与索引 version={e.get('version')} 不一致")
+            manifests.append((label, obj, True))
 
     for label, obj, is_dll in manifests:
         norm_deps(obj, label, errors)
@@ -274,7 +281,7 @@ def main() -> int:
         for err in errors:
             print("  ✗", err)
         return 1
-    print(f"校验通过：{len(entries)} 个官方插件（{len(plugin_ids)} 个插件 ID，{len(seen_item_ids)} 个唯一模块 ID），SHA-256、PE 头、字段、依赖与动作全部合规。")
+    print(f"校验通过：{len(entries)} 个官方 DLL 插件（{len(plugin_ids)} 个插件 ID，{len(seen_item_ids)} 个唯一模块 ID），SHA-256、PE 头、字段、依赖与动作全部合规。")
     return 0
 
 

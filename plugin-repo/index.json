@@ -7,10 +7,10 @@
       "version": "1.0.0",
       "author": "HGfds29",
       "category": "文本",
-      "description": "在菜单里加一个「赛博语录」分类，读几句赛博朋克 / 极客风格台词",
-      "file": "cyber_quotes.json",
-      "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/cyber_quotes.json",
-      "sha256": "bf916d8814856b8bac14ff291f8c5de3f23eb544bb71b6d2bb4f27169b7c8d7e"
+      "description": "在菜单里加一个「赛博语录」分类，读几句赛博朋克 / 极客风格台词（DLL 插件）",
+      "file": "cyber_quotes.dll",
+      "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/cyber_quotes.dll",
+      "sha256": "cf93aefccb9c7fc763e7873bd3e4172c296a8ea6b038d2949091e86137e60538"
     },
     {
       "id": "dev-toolbox",
@@ -18,10 +18,10 @@
       "version": "1.0.0",
       "author": "HGfds29",
       "category": "工具",
-      "description": "把内置系统监视器 / Lenia 重新分类，并加一条 GitHub 仓库快捷入口",
-      "file": "dev_toolbox.json",
-      "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/dev_toolbox.json",
-      "sha256": "3db162c3b9ebf89f343cf1c8610fe82022be6b482b7df3493b4edd38603f55c5"
+      "description": "把内置系统监视器 / Lenia 重新分类，并加一条 GitHub 仓库快捷入口（DLL 插件）",
+      "file": "dev_toolbox.dll",
+      "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/dev_toolbox.dll",
+      "sha256": "ecda388a11a313ee128eafc90906f3f15835bcc4769f6c8e5c24265f3d2339a0"
     },
     {
       "id": "star-sandbox",
@@ -40,10 +40,10 @@
       "version": "1.0.0",
       "author": "HGfds29",
       "category": "工具",
-      "description": "网络/端口/进程/系统信息快速排查、DNS 刷新、hosts 快捷打开、指令速查与开发文档直达（F9/F10 热键）",
-      "file": "sys_admin_kit.json",
-      "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/sys_admin_kit.json",
-      "sha256": "9815843a23803b500ce2f6c784cbd3bd3f5deee59babbe9a1a589dbd80b8a805"
+      "description": "网络/端口/进程/系统信息快速排查、DNS 刷新、hosts 快捷打开、指令速查与开发文档直达（F9/F10 热键，DLL 插件）",
+      "file": "sys_admin_kit.dll",
+      "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/sys_admin_kit.dll",
+      "sha256": "da01f55f4e05615a226aeac6098430d04849193f77400c6b25598a5a4743cd14"
     },
     {
       "id": "neon-ronin",
@@ -51,10 +51,10 @@
       "version": "1.0.0",
       "author": "HGfds29",
       "category": "主题",
-      "description": "全局主题包：安装并重启后覆盖为青紫霓虹配色与专属点阵横幅，附视觉快捷入口（F6 赛博之眼），卸载重启恢复",
-      "file": "neon_ronin.json",
-      "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/neon_ronin.json",
-      "sha256": "98c3fe6f836ae380c01c89ed86f3bfc7e433c94beaefa905cdcca49789221dce"
+      "description": "全局主题包：安装并重启后覆盖为青紫霓虹配色与专属点阵横幅，附视觉快捷入口（F6 赛博之眼），卸载重启恢复（DLL 插件）",
+      "file": "neon_ronin.dll",
+      "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/neon_ronin.dll",
+      "sha256": "1fbc3a75d0ebf17e0bb89d9c7ab113ef8861bf3e1bfcfba4ea00d2826fba805e"
     }
   ]
 }

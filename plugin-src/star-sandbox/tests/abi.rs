@@ -76,7 +76,7 @@ fn dll_exports_and_modules_work_end_to_end() {
             "type": "module_context",
             "action_id": "galaxy",
             "plugin": "star_sandbox.dll",
-            "version": "0.3.2.3.0016",
+            "version": "0.3.3.0.0017",
             "cols": 120,
             "rows": 32,
             "time_ms": 1000,

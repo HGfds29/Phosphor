@@ -1,18 +1,16 @@
-//! 默认插件目录内容：README 与示例插件。
+//! 默认插件目录内容：DLL-only 插件 README。
 
 use std::fs;
 use std::path::Path;
 
-/// 在 Config/plugins 不存在默认文件时写入说明与示例插件（不覆盖已有文件）
+/// 在 Config/plugins 不存在默认 README 时写入说明。
+/// 只升级旧版自动生成的那份 README，不覆盖用户自己写的文件；不再生成示例 JSON 插件。
 pub(crate) fn ensure_default_files(dir: &Path) -> std::io::Result<()> {
     let readme = dir.join("README.txt");
-    // 旧版生成的说明没有 DLL 章节：只自动升级我们自己生成的那份，不覆盖用户自己写的 README
     let should_write_readme = if readme.exists() {
         fs::read_to_string(&readme)
             .map(|cur| {
-                cur.starts_with("Phosphor 插件说明")
-                    && !cur.contains("phosphor_plugin_module_render")
-                    && !cur.contains("在线服务菜单由服务器统一下发")
+                cur.starts_with("Phosphor 插件说明") && !cur.contains("当前仅支持 DLL 原生插件")
             })
             .unwrap_or(false)
     } else {
@@ -21,79 +19,27 @@ pub(crate) fn ensure_default_files(dir: &Path) -> std::io::Result<()> {
     if should_write_readme {
         fs::write(&readme, PLUGIN_README)?;
     }
-    let example = dir.join("example.json");
-    if example.exists() {
-        // 只升级我们自己生成的旧版示例（分类还叫“插件”的那种），不覆盖用户改过的内容
-        if let Ok(cur) = fs::read_to_string(&example) {
-            if cur.contains("\"id\": \"example\"")
-                && cur.contains("\"category\": \"插件\"")
-                && cur.contains("看看如何自定义主题和菜单")
-            {
-                fs::write(&example, DEFAULT_EXAMPLE)?;
-            }
-        }
-    } else {
-        fs::write(&example, DEFAULT_EXAMPLE)?;
-    }
     Ok(())
 }
-
-pub(crate) const DEFAULT_EXAMPLE: &str = r##"{
-  "schema": 1,
-  "id": "example",
-  "name": "示例插件",
-  "version": "1.0.0",
-  "author": "Phosphor",
-  "description": "展示自定义菜单、文本阅读和命令行动作；不需要时可直接把 enabled 改成 false 或删除本文件",
-  "enabled": true,
-  "items": [
-    {
-      "category": "帮助与示例",
-      "name": "插件说明",
-      "desc": "看看如何自定义主题和菜单",
-      "action": {
-        "type": "text",
-        "title": "插件说明",
-        "content": "Phosphor 插件放在 exe 目录的 Config/plugins/ 下，每个 .json 文件一个插件。\n\n可以自定义：\n· 主题配色（theme.palette 或 theme.colors）\n· 顶部标题、标语、欢迎语、横幅、菜单标题\n· 是否显示歌词面板（theme.show_lyrics）\n· 菜单分类和条目（items）\n· 全局热键（hotkeys）\n\n条目动作支持：builtin / text / command / url。\n详细字段和示例见同目录 README.txt。\n\n按 Q / Esc 返回主菜单。"
-      }
-    },
-    {
-      "category": "帮助与示例",
-      "name": "命令行示例",
-      "desc": "在终端执行命令并暂停查看输出",
-      "action": {
-        "type": "command",
-        "command": "echo Hello from Phosphor plugin! && ver"
-      }
-    }
-  ],
-  "hotkeys": [
-    {
-      "key": "f2",
-      "name": "插件示例命令",
-      "action": {
-        "type": "command",
-        "command": "echo Hotkey F2 from Phosphor plugin!"
-      }
-    }
-  ]
-}
-"##;
 
 pub(crate) const PLUGIN_README: &str = r##"Phosphor 插件说明
 =================
 
-把插件文件放进本目录（与 Phosphor.exe 同级的 Config/plugins/），重启 Phosphor 后生效。
-支持 .json 声明式插件和 .dll 原生插件，按文件名排序加载，后面的插件会覆盖前面的同名主题字段，
-菜单条目会按 category 合并：分类名相同就追加，否则新建分类排在末尾。
-一个 .json 文件 = 一个插件；一个 .dll 文件 = 一个原生插件（manifest 格式同 JSON 插件）。
-之后按播放器/主题需要修改 example.json，或复制它改个文件名即可；DLL 插件写法见第六节。
+Phosphor 当前仅支持 DLL 原生插件：把编译好的 .dll 放进本目录（与 Phosphor.exe 同级的
+Config/plugins/），重启 Phosphor 后生效。旧的 .json 插件文件已停用，即使放在本目录也会被忽略。
 
-一、插件顶层字段
-----------------
+一个 .dll 文件 = 一个插件，按文件名排序加载；后面的插件会覆盖前面的同名主题字段，
+菜单条目会按 category 合并：分类名相同就追加，否则新建分类排在末尾。
+
+每个 DLL 必须导出 phosphor_plugin_abi_version 和 phosphor_plugin_manifest；
+phosphor_plugin_manifest 返回 UTF-8 JSON 文本作为 manifest（字段见下面各节）。
+只做菜单、主题、文本/命令/链接/内置模块入口的插件，只需要导出这两个函数即可。
+
+一、manifest 顶层字段
+---------------------
 {
   "schema": 1,               // 固定 1
-  "id": "my-plugin",         // 唯一标识（可选，默认文件名）
+  "id": "my-plugin",         // 唯一标识（可选，默认 DLL 文件名去掉扩展名）
   "name": "我的插件",         // 显示名（可选，同时用作自定义配色名）
   "version": "1.0.0",        // 可选
   "author": "",              // 可选
@@ -139,7 +85,7 @@ pub(crate) const PLUGIN_README: &str = r##"Phosphor 插件说明
   "requires": [],            // 可选：依赖的插件 id / 模块 id / 内置能力；别名 depends_on、dependencies
   "name": "系统信息",        // 必填
   "desc": "查看系统信息",    // 可选，条目右侧说明
-  "action": { ... }          // 必填，支持下面六种：
+  "action": { ... }          // 必填，支持下面七种：
 }
 
 1) 挂内置模块（可改名、换分类、做快捷入口）
@@ -156,10 +102,10 @@ pub(crate) const PLUGIN_README: &str = r##"Phosphor 插件说明
 4) 打开网址/邮箱（调用系统默认浏览器）
    { "type": "url", "url": "https://example.com" }
 
-5) 调用 DLL 插件的原生函数（只能写在 DLL 的 manifest 里，JSON 插件里使用会报错）
+5) 调用 DLL 插件的原生函数（需要导出 phosphor_plugin_invoke）
    { "type": "dll", "id": "my-action" }
 
-6) DLL 自绘全屏模块（只能写在 DLL 的 manifest 里；画面、动画、按键全由插件决定）
+6) DLL 自绘全屏模块（需要导出 phosphor_plugin_module_render；画面、动画、按键全由插件决定）
    { "type": "dll_module", "id": "clock" }
 
 7) 查看成就徽章页面
@@ -191,8 +137,8 @@ pub(crate) const PLUGIN_README: &str = r##"Phosphor 插件说明
     }
 
 · 依赖目标可以是：
-  1) 另一个插件的 id（顶层 "id" 字段，默认是文件名）
-  2) 另一个条目的 "id"（dll / json 插件均可）
+  1) 另一个插件的 id（顶层 "id" 字段，默认是 DLL 文件名去掉扩展名）
+  2) 另一个条目的 "id"（由 DLL 插件条目提供）
   3) 内置能力：music_spectrum（别名 music / spectrum）、render3d（3d / render）、
      falling_sand（sand）、hyperdrive（warp / star / tunnel）、cyber_eye（eye / iris）、
      sysmon（monitor）、matrix_rain（matrix / rain）、clock、wireframe（wire）、code_stream（code / binary）、
@@ -212,7 +158,7 @@ pub(crate) const PLUGIN_README: &str = r##"Phosphor 插件说明
 在主菜单按 ? 可以查看当前所有插件热键。注意别把单字符热键绑到 Q / Esc / 方向键 / Enter /
 WASD / HJKL / [ / ] / \ / ? 等菜单自带按键上，否则会优先触发你的插件。热键字母不区分大小写。
 
-五、DLL 原生插件
+六、DLL 原生插件
 ----------------
 把编译好的 .dll 放进本目录即可，Phosphor 会用 LoadLibrary 加载它，并调用以下 C ABI 导出函数：
 
@@ -220,7 +166,7 @@ WASD / HJKL / [ / ] / \ / ? 等菜单自带按键上，否则会优先触发你�
       必须返回 1（当前 ABI 版本）。返回其它值或缺少此导出会被拒绝加载。
 
   const char* phosphor_plugin_manifest(void);
-      返回 UTF-8 JSON 字符串，字段与上面的 JSON 插件完全一致（theme / items / hotkeys）。
+      必需。返回 UTF-8 JSON 字符串，字段与上面各节的 manifest 完全一致（theme / items / hotkeys）。
       字符串在进程生命周期内保持有效；返回 NULL 视为失败。
 
   const char* phosphor_plugin_invoke(const char* action_id);   // 可选
@@ -241,7 +187,7 @@ WASD / HJKL / [ / ] / \ / ? 等菜单自带按键上，否则会优先触发你�
         "type": "module_context",
         "action_id": "clock",
         "plugin": "my-plugin.dll",
-        "version": "0.3.2.3.0016",
+        "version": "0.3.3.0.0017",
         "cols": 120, "rows": 30, "time_ms": 1234,
         "palette": { "name": "熔岩", "stops": [[r,g,b],[r,g,b],...] },
         "theme": { "title": "...", "tagline": "...", "menu_title": "...", "welcome": "..." }
@@ -334,9 +280,10 @@ Rust 插件模板（Cargo.toml 中 crate-type = ["cdylib"]，edition 2024）：
   不要 panic 跨过 extern "C" 边界。
 · 只把可信的 DLL 放进 Config/plugins/，加载的 DLL 会以完整权限运行。
 
-六、加载失败怎么办
+七、加载失败怎么办
 ------------------
-解析失败的条目会被跳过，其余内容继续生效；本目录会生成 errors.log 记录具体原因。
-DLL 缺少导出、ABI 版本不对、manifest 解析失败也会写进 errors.log，并在主菜单底部提示错误数量。
+DLL 缺少导出、ABI 版本不对、manifest 解析失败都会写进 errors.log，并在主菜单底部提示错误数量。
+解析失败的条目会被跳过，其余内容继续生效。
 依赖缺失同样会报错：插件顶层依赖缺失会跳过整个插件，条目依赖缺失只跳过该条目。
+本目录里的旧 .json 插件文件不会加载，也不会触发错误提示。
 "##;

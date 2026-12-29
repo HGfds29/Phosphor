@@ -59,7 +59,7 @@ fn default_specs() -> Vec<(&'static str, &'static str, &'static str, &'static st
         (
             "plugin_center",
             "插件中心（GitHub）",
-            "从 GitHub 浏览、安装、更新、卸载 JSON / DLL 插件",
+            "从 GitHub 浏览、安装、更新、卸载 DLL 插件",
             "plugin_center",
         ),
         (

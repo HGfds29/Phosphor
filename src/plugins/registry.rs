@@ -296,13 +296,23 @@ impl Registry {
         }
     }
 
-    /// 读取 `<exe>/Config/plugins/` 下的 *.json 与 *.dll；目录不存在时返回仅有内置菜单的空注册表。
+    /// 读取 `<exe>/Config/plugins/` 下的 *.dll；目录不存在时返回仅有内置菜单的空注册表。
+    /// 旧的 `.json` 插件文件已停用，会被直接忽略。
     pub(crate) fn load() -> Self {
-        let mut reg = Registry::empty();
         let Some(dir) = config::plugins_dir() else {
-            return reg;
+            return Registry::empty();
         };
-        let Ok(rd) = fs::read_dir(&dir) else {
+        let reg = Self::load_from_dir(&dir);
+        if !reg.errors.is_empty() {
+            let _ = fs::write(dir.join("errors.log"), reg.errors.join("\n") + "\n");
+        }
+        reg
+    }
+
+    /// 只扫描指定目录中的 `.dll` 插件；不读 `.json` 文件，也不写 errors.log。
+    pub(super) fn load_from_dir(dir: &Path) -> Self {
+        let mut reg = Registry::empty();
+        let Ok(rd) = fs::read_dir(dir) else {
             return reg;
         };
         let mut files: Vec<_> = rd
@@ -310,9 +320,7 @@ impl Registry {
             .filter(|p| {
                 p.extension()
                     .and_then(|s| s.to_str())
-                    .map(|s| {
-                        s.eq_ignore_ascii_case("json") || s.eq_ignore_ascii_case("dll")
-                    })
+                    .map(|s| s.eq_ignore_ascii_case("dll"))
                     .unwrap_or(false)
             })
             .collect();
@@ -322,39 +330,20 @@ impl Registry {
             let label = path
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| "plugin.json".to_string());
-            let is_dll = path
-                .extension()
-                .and_then(|s| s.to_str())
-                .map(|s| s.eq_ignore_ascii_case("dll"))
-                .unwrap_or(false);
-            if is_dll {
-                if let Some((index, manifest)) = reg.prepare_dll(&path, &label) {
-                    pending.push(PendingSource {
-                        label,
-                        src: manifest,
-                        dll_index: Some(index),
-                    });
-                }
-            } else {
-                match fs::read_to_string(&path) {
-                    Ok(src) => pending.push(PendingSource {
-                        label,
-                        src,
-                        dll_index: None,
-                    }),
-                    Err(e) => reg.errors.push(format!("{label}: 读取失败：{e}")),
-                }
+                .unwrap_or_else(|| "plugin.dll".to_string());
+            if let Some((index, manifest)) = reg.prepare_dll(&path, &label) {
+                pending.push(PendingSource {
+                    label,
+                    src: manifest,
+                    dll_index: Some(index),
+                });
             }
         }
         reg.apply_sources(pending);
-        if !reg.errors.is_empty() {
-            let _ = fs::write(dir.join("errors.log"), reg.errors.join("\n") + "\n");
-        }
         reg
     }
 
-    /// 加载一个 DLL 插件：检查 ABI 版本，读取 manifest（与 JSON 插件同 schema），
+    /// 加载一个 DLL 插件：检查 ABI 版本，读取 manifest（JSON 文本，schema 与旧声明式插件一致），
     /// 再通过 `apply_sources` 注册菜单/主题/热键；manifest 里的 `{"type":"dll","id":"..."}`
     /// 动作会绑到这个 DLL 的 phosphor_plugin_invoke 上。
     #[cfg(test)]

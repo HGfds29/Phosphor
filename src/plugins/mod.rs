@@ -1,6 +1,7 @@
-//! Phosphor 插件系统：读取 `<exe>/Config/plugins/*.json` 与 `*.dll`，动态扩展菜单、主题与热键。
+//! Phosphor 插件系统：只读取 `<exe>/Config/plugins/*.dll`，动态扩展菜单、主题与热键。
 //!
-//! 设计目标：JSON 插件纯声明式、无需编译、离线可用；DLL 插件通过稳定 C ABI 提供原生动作与自绘模块。
+//! 旧的 `.json` 插件文件已停用并被忽略；所有插件都是 DLL，通过稳定 C ABI 导出
+//! `phosphor_plugin_manifest`（UTF-8 JSON 文本）、原生动作与自绘全屏模块。
 
 pub mod exec;
 
