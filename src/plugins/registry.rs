@@ -227,8 +227,8 @@ pub(crate) fn builtin_categories() -> Vec<MenuCategory> {
                 ),
                 builtin_item(
                     "achievements",
-                    "成就与彩蛋",
-                    "查看模块探索徽章、隐藏配色与特殊日期彩蛋",
+                    "成就徽章",
+                    "查看已解锁的成就徽章，未解锁内容保持神秘",
                     Action::Achievements,
                 ),
             ],

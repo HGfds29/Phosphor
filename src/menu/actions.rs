@@ -130,7 +130,7 @@ pub(super) fn execute_action(
             crate::modules::text_viewer::run(
                 out,
                 palette,
-                "成就与彩蛋",
+                "成就徽章",
                 &view.render_page(),
             )?;
         }

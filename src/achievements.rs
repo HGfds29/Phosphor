@@ -1,4 +1,4 @@
-//! 成就与持久化数据：记录模块使用情况、彩蛋解锁状态，供主菜单与「成就与彩蛋」页面读取。
+//! 成就与持久化数据：记录模块使用情况、彩蛋解锁状态，供主菜单与「成就徽章」页面读取。
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -20,7 +20,6 @@ pub struct BadgeDef {
     pub id: &'static str,
     pub name: &'static str,
     pub desc: &'static str,
-    pub hint: &'static str,
 }
 
 pub const BADGES: &[BadgeDef] = &[
@@ -28,43 +27,36 @@ pub const BADGES: &[BadgeDef] = &[
         id: "first_light",
         name: "初次点亮",
         desc: "在 Phosphor 中运行第一个模块",
-        hint: "随便打开一个模块",
     },
     BadgeDef {
         id: "explorer",
         name: "模块探索者",
         desc: "累计体验 4 个不同的内置模块",
-        hint: "多逛几个分类",
     },
     BadgeDef {
         id: "decathlon",
         name: "十项全能",
         desc: "累计体验 10 个不同的内置模块",
-        hint: "把视觉、模拟、氛围、系统都玩一遍",
     },
     BadgeDef {
         id: "konami",
         name: "彩蛋猎人",
-        desc: "在主菜单输入隐藏秘技，解锁隐藏配色",
-        hint: "↑↑↓↓←→←→ B A",
+        desc: "发现了隐藏在主菜单里的秘密",
     },
     BadgeDef {
         id: "screensaver",
         name: "屏保漫游者",
-        desc: "进入过一次闲置屏保轮播",
-        hint: "主菜单放着别动，或手动打开「闲置屏保」",
+        desc: "让 Phosphor 在无人操作时自由漫游",
     },
     BadgeDef {
         id: "split_view",
         name: "分屏指挥官",
         desc: "打开过多模块分屏画廊",
-        hint: "在「视觉」分类里找分屏画廊",
     },
     BadgeDef {
         id: "seasonal",
         name: "限定收藏家",
-        desc: "在特殊日期使用当天限定配色启动",
-        hint: "元旦、万圣夜或圣诞夜再来",
+        desc: "在特别的日子遇见了限定色彩",
     },
 ];
 
@@ -257,20 +249,14 @@ impl Achievements {
             TRACKED_MODULES.len()
         ));
         for (badge, got) in self.badge_status() {
-            let mark = if got { "◆ 已解锁" } else { "◇ 未解锁" };
-            out.push_str(&format!(
-                "{mark}  {} —— {}\n",
-                badge.name, badge.desc
-            ));
-            if !got {
-                out.push_str(&format!("        提示：{}\n", badge.hint));
+            if got {
+                out.push_str(&format!("◆ 已解锁  {} —— {}\n", badge.name, badge.desc));
+            } else {
+                out.push_str("◇ 未解锁  ？？？\n");
             }
-            out.push('\n');
         }
-        out.push_str("彩蛋提示\n");
-        out.push_str("· 主菜单闲置 1 分钟会自动进入模块轮播屏保，任意键返回\n");
-        out.push_str("· 在「外观」分类可以打开隐藏配色与彩蛋说明\n");
-        out.push_str("· 特殊日期启动时会自动使用当天限定配色\n");
+        out.push('\n');
+        out.push_str("未解锁的徽章不会提前显示名称和解锁条件，保留一点神秘感，自己去发现吧。\n");
         out
     }
 }
@@ -336,11 +322,13 @@ mod tests {
         a.stats.total_runs = 1;
         let page = a.render_page();
         assert!(page.contains("初次点亮"));
-        assert!(page.contains("彩蛋猎人"));
         assert!(page.contains("已解锁 1/7 个徽章"));
         assert!(page.contains("◆ 已解锁"));
         assert!(page.contains("◇ 未解锁"));
-        assert!(page.contains("↑↑↓↓←→←→ B A"));
+        assert!(page.matches("◇ 未解锁  ？？？").count() == 6);
+        assert!(!page.contains("彩蛋猎人"), "未解锁徽章名称不应提前剧透");
+        assert!(!page.contains("提示"), "未解锁徽章不应显示提示");
+        assert!(!page.contains("↑↑↓↓←→←→ B A"), "彩蛋秘技不应出现在成就页面");
         let _ = Flag::Konami;
     }
 }

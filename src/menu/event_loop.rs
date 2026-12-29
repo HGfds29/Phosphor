@@ -65,7 +65,7 @@ fn append_badges(
         .join("、");
     toasts.push(
         "成就解锁",
-        format!("{names} · 可在「外观设置 → 成就与彩蛋」查看"),
+        format!("{names} · 可在「外观设置 → 成就徽章」查看"),
         NoticeKind::Reward,
         now,
     );
@@ -994,7 +994,6 @@ pub(super) fn event_loop(
                                 "隐藏彩蛋解锁",
                                 vec![
                                     "隐藏配色「隐藏·彩虹过载」已启用".to_string(),
-                                    "输入 ↑↑↓↓←→←→ B A 触发的 Konami 彩蛋".to_string(),
                                 ],
                                 NoticeKind::Reward,
                                 now,

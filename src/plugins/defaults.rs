@@ -162,7 +162,7 @@ pub(crate) const PLUGIN_README: &str = r##"Phosphor 插件说明
 6) DLL 自绘全屏模块（只能写在 DLL 的 manifest 里；画面、动画、按键全由插件决定）
    { "type": "dll_module", "id": "clock" }
 
-7) 查看成就与彩蛋页面
+7) 查看成就徽章页面
    { "type": "achievements" }
 
 在线服务（「在线服务」分类）由账号服务器统一下发并锁定：
@@ -241,7 +241,7 @@ WASD / HJKL / [ / ] / \ / ? 等菜单自带按键上，否则会优先触发你�
         "type": "module_context",
         "action_id": "clock",
         "plugin": "my-plugin.dll",
-        "version": "0.3.1.0.0011",
+        "version": "0.3.1.1.0012",
         "cols": 120, "rows": 30, "time_ms": 1234,
         "palette": { "name": "熔岩", "stops": [[r,g,b],[r,g,b],...] },
         "theme": { "title": "...", "tagline": "...", "menu_title": "...", "welcome": "..." }

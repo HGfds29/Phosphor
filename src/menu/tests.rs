@@ -112,7 +112,7 @@ use crate::ui::display_width;
         );
         assert_eq!(ctx["theme"]["title"], "PHOSPHOR");
         assert_eq!(ctx["version"], crate::version::APP_VERSION);
-        assert_eq!(ctx["version"], "0.3.1.0.0011");
+        assert_eq!(ctx["version"], "0.3.1.1.0012");
 
         let k = key_event_json(&KeyCode::Char('q'), KeyModifiers::NONE);
         assert_eq!(k["type"], "key");
