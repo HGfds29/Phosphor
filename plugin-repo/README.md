@@ -2,6 +2,8 @@
 
 Phosphor 客户端里的「插件中心（GitHub）」会读取本目录的 [`index.json`](index.json)，把列表里的插件下载到 `Config/plugins/`。
 
+完整的 JSON / DLL 官方插件发布流程、ABI 说明、Rust DLL 模板和检查清单见 [`PUBLISHING.md`](PUBLISHING.md)。
+
 ## 新增插件
 
 1. 把 `.json` 声明式插件或 `.dll` 原生插件放到本目录（DLL 也可以作为 GitHub Release 附件发布）。

@@ -68,7 +68,7 @@ Phosphor 是一个赛博风 Rust 终端整合包 / 模块切换器：全屏 TUI 
 - 安全限制：插件只允许从 GitHub 域名下载，文件名禁止路径穿越，仅接受 `.json` / `.dll`，限制 20 MB，支持 `sha256` 校验
 - **自动发布**：推送到 `main` 且更新了 `src/version.rs` 时，GitHub Actions 在 `windows-latest` 执行 `cargo build --release --locked`，自动创建 tag `v<APP_VERSION>` 的 Release 并上传 `Phosphor.exe`
 - 版本号取自 `src/version.rs` 的 `APP_VERSION`；发布资产命名为 `Phosphor.exe`，更新器会自动选择
-- 本仓库的 [`plugin-repo/`](plugin-repo/) 提供插件索引格式与示例插件；新增插件只需上传文件并更新 `index.json`
+- 本仓库的 [`plugin-repo/`](plugin-repo/) 提供插件索引格式与示例插件；新增插件只需上传文件并更新 `index.json`，完整 JSON / DLL 官方插件发布流程见 [`plugin-repo/PUBLISHING.md`](plugin-repo/PUBLISHING.md)
 
 ### 账号服务器（可选：账号登录、成就排行榜、崩溃上报）
 开源仓库不包含服务器地址。账号与云端功能需要自行配置 Phosphor-Server：
