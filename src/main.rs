@@ -30,9 +30,6 @@ mod server;
 
 fn main() {
     color::enable_ansi();
-    // 在线服务菜单启动阶段只读取本地缓存并校验 MD5，不访问网络；
-    // 本地缓存无效时先用内置默认菜单，后台刷新线程再按 MD5 规则从服务器拉取。
-    online_menu::init_local_at_startup();
     // 加载用户自定义配色（Config/palettes.json）
     let _ = color::load_custom_palettes();
 
@@ -49,20 +46,19 @@ fn main() {
     let welcome = pre.welcome().to_string();
     startup::print_splash(&banner, palette, &welcome);
 
-    if let Err(e) = startup::initialize(palette) {
-        println!("（{e}）");
-    }
-
-    // 初始化会创建 Config/plugins 与示例插件，重新读取一次再进入菜单
-    let registry = plugins::Registry::load();
-    let palette = registry.palette(palette);
+    let startup_state = match startup::initialize(palette, seasonal) {
+        Ok(state) => state,
+        Err(e) => {
+            println!("（{e}）");
+            // 初始化失败时仍尽量加载当前可用的插件与配色进入菜单
+            let registry = plugins::Registry::load();
+            let palette = registry.palette(palette);
+            startup::StartupState { registry, palette }
+        }
+    };
+    let palette = startup_state.palette;
+    let registry = startup_state.registry;
     let banner = registry.banner(startup::BANNER).to_string();
-
-    // 限定配色真正生效时记录「限定收藏家」进度
-    if seasonal.is_some_and(|sp| sp.name == palette.name) {
-        let mut ach = achievements::Achievements::load();
-        ach.unlock_flag(achievements::Flag::Seasonal);
-    }
 
     if let Err(e) = menu::run(&banner, palette, registry) {
         eprintln!("菜单运行出错: {e}");
