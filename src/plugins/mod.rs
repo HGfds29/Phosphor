@@ -13,7 +13,7 @@ mod registry;
 mod tests;
 
 pub(crate) use defaults::ensure_default_files;
-pub(crate) use model::{Action, BuiltinModule, MenuCategory};
+pub(crate) use model::{Action, BuiltinModule, MenuCategory, MenuItem};
 pub(crate) use registry::Registry;
 #[cfg(test)]
 pub(crate) use registry::builtin_categories;

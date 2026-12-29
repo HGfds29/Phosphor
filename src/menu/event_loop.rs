@@ -265,6 +265,11 @@ pub(super) fn event_loop(
     let (sync_tx, sync_rx) = mpsc::channel::<Result<server::AchievementSync, String>>();
     let (leaderboard_tx, leaderboard_rx) = mpsc::channel::<Result<String, String>>();
     let (crash_tx, crash_rx) = mpsc::channel::<Result<u64, String>>();
+    let (online_menu_tx, online_menu_rx) = mpsc::channel::<crate::online_menu::OnlineMenuData>();
+    let _ = crate::online_menu::spawn_refresh_loop(&online_menu_tx);
+    if let Some(notice) = crate::online_menu::startup_notice() {
+        toasts.push("在线服务菜单", notice, NoticeKind::Warn, 0.0);
+    }
     let mut checking_update = false;
     let mut downloading_version: Option<String> = None;
     let mut pending_update: Option<UpdateInfo> = None;
@@ -796,6 +801,26 @@ pub(super) fn event_loop(
                     toasts.push("获取排行榜失败", e, NoticeKind::Error, now);
                 }
             }
+        }
+        while let Ok(data) = online_menu_rx.try_recv() {
+            let now = start.elapsed().as_secs_f32();
+            crate::online_menu::apply_to_registry(&mut registry, &data);
+            if expanded.len() != registry.categories.len() {
+                expanded.resize(registry.categories.len(), false);
+            }
+            let rows_len = visible_rows(&registry.categories, &expanded).len();
+            if selected >= rows_len {
+                selected = rows_len.saturating_sub(1);
+            }
+            status = "在线服务菜单已从服务器更新".to_string();
+            toasts.push(
+                "在线服务已更新",
+                format!("已同步服务器配置 · {} 个入口", data.items.len()),
+                NoticeKind::Success,
+                now,
+            );
+            force_clear = true;
+            last_input = Instant::now();
         }
         while let Ok(res) = crash_rx.try_recv() {
             crash_busy = false;

@@ -89,6 +89,16 @@ $env:PHOSPHOR_SERVER_URL = "https://your-server.example"
 - 主菜单「在线服务 → 崩溃上报」会上传 `Config/crash.log`（需登录）；登录状态下发生 panic 也会自动上报
 - 积分规则：徽章 × 1000 + 已体验模块 × 100 + min(累计运行次数, 9999)
 
+### 在线服务菜单远程配置（服务器锁定）
+「在线服务」分类的入口、文案、顺序与开关由 Phosphor Server 统一下发，本地和插件都不能随便修改：
+
+- 服务端接口：`GET /api/online-menu`，返回 `{ ok, md5, config }`（公开只读）
+- 客户端缓存：`Config/online_menu.json` + `Config/online_menu.md5`
+- 每次启动先校验本地缓存 MD5；本地缓存损坏、被改动或与服务端 MD5 不一致时，自动从服务器重新拉取并覆盖缓存
+- 服务端修改配置后，客户端下次启动或后台轮询（约 30 秒）时自动生效，无需重新打包客户端
+- 插件不能向「在线服务」分类添加条目，也不能声明登录 / 排行榜 / 崩溃上报 / 插件中心 / 检查更新等在线动作
+- 服务端管理命令（在 Phosphor-Server 目录执行）：`phosphor-server online-menu show`、`online-menu set <config.json>`、`online-menu reset`
+
 ## 版本号
 
 版本号定义在 `src/version.rs` 的 `APP_VERSION`，共 5 段：`Major.Minor.Patch.Hotfix.Build`

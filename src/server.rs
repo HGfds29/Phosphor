@@ -44,6 +44,12 @@ pub struct HealthInfo {
 }
 
 #[derive(Clone, Debug)]
+pub struct RemoteOnlineMenu {
+    pub md5: String,
+    pub config: Value,
+}
+
+#[derive(Clone, Debug)]
 pub struct AchievementSync {
     pub username: String,
     pub score: u64,
@@ -386,6 +392,32 @@ pub fn health(cfg: &ServerConfig) -> Result<HealthInfo, ServerError> {
     })
 }
 
+/// 拉取服务器统一下发的在线服务菜单配置与 MD5 校验值。
+pub fn fetch_online_menu(cfg: &ServerConfig) -> Result<RemoteOnlineMenu, ServerError> {
+    require_server_url(&cfg.url)?;
+    let url = format!("{}/api/online-menu", normalize_url(&cfg.url));
+    let resp = http_client_secs(5)?
+        .get(&url)
+        .send()
+        .map_err(net_error)?;
+    let v = read_json(resp)?;
+    if v.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(ServerError::local("服务器未返回有效的在线菜单配置"));
+    }
+    let md5 = v
+        .get("md5")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| ServerError::local("服务器在线菜单缺少 md5"))?
+        .trim()
+        .to_string();
+    let config = v
+        .get("config")
+        .cloned()
+        .ok_or_else(|| ServerError::local("服务器在线菜单缺少 config"))?;
+    Ok(RemoteOnlineMenu { md5, config })
+}
+
 fn field_u64(v: &Value, key: &str) -> u64 {
     v.get(key).and_then(Value::as_u64).unwrap_or(0)
 }
@@ -616,6 +648,7 @@ mod tests {
         assert!(sync_achievements(&acct, &Stats::default()).is_err());
         assert!(fetch_leaderboard(&acct, 20).is_err());
         assert!(report_crash(&acct, "boom", "").is_err());
+        assert!(fetch_online_menu(&cfg).unwrap_err().message.contains("尚未配置服务器地址"));
     }
 
     #[test]

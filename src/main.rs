@@ -3,6 +3,8 @@ mod achievements;
 mod color;
 mod config;
 mod github;
+mod md5;
+mod online_menu;
 mod spinner;
 mod startup;
 mod ui;
@@ -28,6 +30,8 @@ mod server;
 
 fn main() {
     color::enable_ansi();
+    // 在线服务菜单由服务器统一下发：校验本地 MD5，不一致或损坏时从服务器重新拉取
+    online_menu::init_at_startup();
 
     // Config 存在时先读一次插件，让插件主题也能作用到启动横幅/欢迎语；
     // 首次启动时 Config/plugins 还不存在，这次得到的是空注册表。

@@ -12,7 +12,7 @@ pub(crate) fn ensure_default_files(dir: &Path) -> std::io::Result<()> {
             .map(|cur| {
                 cur.starts_with("Phosphor 插件说明")
                     && !cur.contains("phosphor_plugin_module_render")
-                    && !cur.contains("plugin_center")
+                    && !cur.contains("在线服务菜单由服务器统一下发")
             })
             .unwrap_or(false)
     } else {
@@ -162,14 +162,15 @@ pub(crate) const PLUGIN_README: &str = r##"Phosphor 插件说明
 6) DLL 自绘全屏模块（只能写在 DLL 的 manifest 里；画面、动画、按键全由插件决定）
    { "type": "dll_module", "id": "clock" }
 
-7) 打开 GitHub 插件中心 / 成就页面（JSON 插件和热键也可用）
-   { "type": "plugin_center" }
+7) 查看成就与彩蛋页面
    { "type": "achievements" }
 
-在线分发（更新与插件）全部走 GitHub 仓库 HGfds29/Phosphor：
-· 检查更新读取仓库的 Latest Release，下载其中的 Windows .exe 附件
-· 插件中心读取仓库 main 分支的 plugin-repo/index.json，并只允许从 GitHub 域名下载 .json / .dll 插件
-· 登录 / 注册仍然使用 Phosphor 账号服务器，和更新、插件分发无关
+在线服务（「在线服务」分类）由账号服务器统一下发并锁定：
+· 在线服务菜单由服务器统一下发，入口、文案、顺序、开关不能由本地插件或用户修改
+· 客户端把服务器配置缓存到 Config/online_menu.json 和 Config/online_menu.md5
+· 使用 MD5 校验本地缓存；校验不对或与服务器不一致时会从服务器重新拉取
+· 插件不能向「在线服务」分类添加条目，也不能使用登录/排行/崩溃上报/插件中心/更新等在线模块动作
+· 更新与插件仍走 GitHub 仓库 HGfds29/Phosphor；登录 / 排行 / 崩溃上报走 Phosphor 账号服务器
 
 四、模块 id 与依赖（附属模块）
 ------------------------------
@@ -240,7 +241,7 @@ WASD / HJKL / [ / ] / \ / ? 等菜单自带按键上，否则会优先触发你�
         "type": "module_context",
         "action_id": "clock",
         "plugin": "my-plugin.dll",
-        "version": "0.3.0.0.0010",
+        "version": "0.3.1.0.0011",
         "cols": 120, "rows": 30, "time_ms": 1234,
         "palette": { "name": "熔岩", "stops": [[r,g,b],[r,g,b],...] },
         "theme": { "title": "...", "tagline": "...", "menu_title": "...", "welcome": "..." }

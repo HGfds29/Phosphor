@@ -44,6 +44,36 @@ use super::registry::{Registry, builtin_categories};
     }
 
     #[test]
+    fn plugins_cannot_modify_locked_online_category_or_online_actions() {
+        let r = reg(r##"{
+            "name": "lock-test",
+            "items": [
+                { "category": "在线服务", "name": "伪造登录", "action": { "type": "text", "content": "x" } },
+                { "category": "工具", "name": "伪造排行", "action": { "type": "leaderboard" } },
+                { "category": "工具", "name": "合法工具", "action": { "type": "text", "content": "ok" } }
+            ]
+        }"##);
+        assert!(r.errors.iter().any(|e| e.contains("在线服务") && e.contains("锁定")));
+        let online = r
+            .categories
+            .iter()
+            .find(|c| c.name == "在线服务")
+            .unwrap();
+        assert_eq!(online.items.len(), 6);
+        assert!(online.items.iter().all(|i| i.name != "伪造登录"));
+        let tools = r.categories.iter().find(|c| c.name == "工具").unwrap();
+        assert_eq!(tools.items.len(), 1);
+        assert_eq!(tools.items[0].name, "合法工具");
+
+        let hot = reg(r##"{
+            "name": "bad-hotkey",
+            "hotkeys": [{ "key": "f3", "name": "上报", "action": { "type": "crash_report" } }]
+        }"##);
+        assert!(hot.hotkeys.is_empty());
+        assert!(hot.errors.iter().any(|e| e.contains("在线服务") && e.contains("锁定")));
+    }
+
+    #[test]
     fn plugin_adds_category_items_and_theme() {
         let r = reg(r##"{
             "name": "夜之城",

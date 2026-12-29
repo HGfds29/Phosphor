@@ -234,45 +234,8 @@ pub(crate) fn builtin_categories() -> Vec<MenuCategory> {
             ],
         },
         MenuCategory {
-            name: "在线服务".into(),
-            items: vec![
-                builtin_item(
-                    "plugin_center",
-                    "插件中心（GitHub）",
-                    "从 GitHub 浏览、安装、更新、卸载 JSON / DLL 插件",
-                    Action::PluginCenter,
-                ),
-                builtin_item(
-                    "check_update",
-                    "检查更新（GitHub）",
-                    "从 GitHub Releases 获取新版本，不再经过服务器",
-                    Action::CheckUpdate,
-                ),
-                builtin_item(
-                    "server_login",
-                    "账号登录",
-                    "登录或注册 Phosphor 账号（解锁成就排行与崩溃上报）",
-                    Action::ServerLogin,
-                ),
-                builtin_item(
-                    "leaderboard",
-                    "成就排行榜",
-                    "同步本机成就到账号并查看全球排行榜（需登录）",
-                    Action::Leaderboard,
-                ),
-                builtin_item(
-                    "crash_report",
-                    "崩溃上报",
-                    "上传本地崩溃日志；登录状态下崩溃会自动上报（需登录）",
-                    Action::CrashReport,
-                ),
-                builtin_item(
-                    "server_logout",
-                    "退出登录",
-                    "清除本机保存的登录状态",
-                    Action::ServerLogout,
-                ),
-            ],
+            name: crate::online_menu::ONLINE_CATEGORY.into(),
+            items: crate::online_menu::current_items(),
         },
     ]
 }
@@ -863,6 +826,10 @@ impl Registry {
     }
 
     fn push_item(&mut self, parsed: ParsedItem) {
+        // 双保险：解析阶段已拒绝，这里再阻止任何来源修改锁定的在线服务分区
+        if parsed.category == crate::online_menu::ONLINE_CATEGORY {
+            return;
+        }
         if let Some(cat) = self
             .categories
             .iter_mut()

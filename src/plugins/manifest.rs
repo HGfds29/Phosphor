@@ -25,6 +25,9 @@ pub(super) fn parse_item(v: &Value, dll_index: Option<usize>) -> Result<ParsedIt
         .filter(|s| !s.is_empty())
         .unwrap_or("插件")
         .to_string();
+    if category == crate::online_menu::ONLINE_CATEGORY {
+        return Err("「在线服务」分类由服务器统一下发并锁定，插件不能添加或修改".into());
+    }
     let action_val = obj.get("action").ok_or("缺少 action")?;
     let action = parse_action(action_val, &name, dll_index)?;
     let id = str_field(obj, "id")
@@ -101,6 +104,20 @@ fn parse_action(v: &Value, default_title: &str, dll_index: Option<usize>) -> Res
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
+    if matches!(
+        ty.as_str(),
+        "plugin_center"
+            | "plugin_store"
+            | "leaderboard"
+            | "ranking"
+            | "crash_report"
+            | "crash"
+            | "server_login"
+            | "server_logout"
+            | "check_update"
+    ) {
+        return Err("在线服务模块由服务器统一下发并锁定，插件不能自定义这些动作".into());
+    }
     match ty.as_str() {
         "builtin" => {
             let module = str_field(obj, "module")
@@ -160,10 +177,7 @@ fn parse_action(v: &Value, default_title: &str, dll_index: Option<usize>) -> Res
             }
             Ok(Action::Url { url })
         }
-        "plugin_center" | "plugin_store" => Ok(Action::PluginCenter),
         "achievements" | "badges" => Ok(Action::Achievements),
-        "leaderboard" | "ranking" => Ok(Action::Leaderboard),
-        "crash_report" | "crash" => Ok(Action::CrashReport),
         "dll" => {
             let plugin = dll_index
                 .ok_or("JSON 插件不能使用 dll 动作；dll 动作只能由 DLL 插件 manifest 提供")?;
