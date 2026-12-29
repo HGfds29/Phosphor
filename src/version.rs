@@ -10,7 +10,7 @@
 //! - `Hotfix`：同一补丁分支内的迭代、小修复
 //! - `Build`：内部构建计数器（四位补零，每次构建/发布递增）
 
-pub const APP_VERSION: &str = "0.3.2.0.0013";
+pub const APP_VERSION: &str = "0.3.2.1.0014";
 
 #[cfg(test)]
 mod tests {
@@ -18,7 +18,7 @@ mod tests {
 
     #[test]
     fn version_is_five_numeric_segments() {
-        assert_eq!(APP_VERSION, "0.3.2.0.0013");
+        assert_eq!(APP_VERSION, "0.3.2.1.0014");
         let parts: Vec<&str> = APP_VERSION.split('.').collect();
         assert_eq!(parts.len(), 5);
         assert!(parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())));

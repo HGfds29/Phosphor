@@ -13,8 +13,9 @@ use crate::ui::{display_width, pad_right, scale, truncate_width, wrap_rows};
 
 const MAX_TOASTS: usize = 3;
 const TOAST_TTL: f32 = 4.5;
-const TOAST_ROWS: usize = 3;
-const TOAST_SLOT: usize = 4;
+const TOAST_MIN_W: usize = 26;
+const TOAST_MAX_W: usize = 72;
+const TOAST_MAX_LINES: usize = 4;
 const LOGIN_PROMPT_ROWS: usize = 3;
 const CARD_BG: Rgb = Rgb::new(9, 11, 20);
 const INK: Rgb = Rgb::new(240, 244, 252);
@@ -179,6 +180,24 @@ fn gradient_cells(len: usize, ch: char, stops: &[Rgb], phase: f32, bg: Rgb) -> S
     out
 }
 
+/// 右下角 Toast 的宽度：短文本收窄到最小宽度，长文本自动变宽，最多到终端可用宽度与 72 列
+fn toast_width(toast: &Toast, cols: usize) -> usize {
+    let max_w = cols.saturating_sub(8).min(TOAST_MAX_W).max(1);
+    let min_w = TOAST_MIN_W.min(max_w);
+    let title = format!(" {} {} ", toast.kind.icon(), toast.title);
+    let want = display_width(&toast.message)
+        .saturating_add(4)
+        .max(display_width(&title).saturating_add(4))
+        .max(min_w);
+    want.clamp(min_w, max_w)
+}
+
+/// 按卡片可用宽度换行，最多 4 行；极端长文本在末行显示省略号
+fn toast_lines(toast: &Toast, width: usize) -> Vec<String> {
+    let msg_w = width.saturating_sub(4).max(1);
+    wrap_rows(&toast.message, msg_w, TOAST_MAX_LINES)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_toast(
     buf: &mut Vec<u8>,
@@ -188,10 +207,12 @@ fn draw_toast(
     x: usize,
     top: usize,
     w: usize,
+    lines: &[String],
 ) -> io::Result<()> {
     let phase = now * 0.06;
     let edge = gradient_cycle(palette.stops, phase + 0.15);
     let tint = toast.kind.tint(palette);
+    let height = lines.len() + 2;
 
     // 顶边：╭─ ✦ 标题 ─────╮
     let label = truncate_width(
@@ -208,15 +229,20 @@ fn draw_toast(
     top_line.push_str(&color::paint_on("╮", edge, CARD_BG));
     queue!(buf, MoveTo(x as u16, top as u16), Print(top_line))?;
 
-    // 内容：│ 消息 ... │
+    // 内容：│ 消息（自动换行） ... │
     let inner = w.saturating_sub(2);
-    let msg = truncate_width(&toast.message, inner.saturating_sub(2));
-    let body = pad_right(&format!(" {msg} "), inner);
-    let mut row = String::new();
-    row.push_str(&color::paint_on("│", edge, CARD_BG));
-    row.push_str(&color::paint_on(&body, INK, CARD_BG));
-    row.push_str(&color::paint_on("│", edge, CARD_BG));
-    queue!(buf, MoveTo(x as u16, top as u16 + 1), Print(row))?;
+    for (i, msg) in lines.iter().enumerate() {
+        let body = pad_right(&format!(" {msg} "), inner);
+        let mut row = String::new();
+        row.push_str(&color::paint_on("│", edge, CARD_BG));
+        row.push_str(&color::paint_on(&body, INK, CARD_BG));
+        row.push_str(&color::paint_on("│", edge, CARD_BG));
+        queue!(
+            buf,
+            MoveTo(x as u16, (top + 1 + i) as u16),
+            Print(row)
+        )?;
+    }
 
     // 底边同时是倒计时进度条：剩余时间越少，亮色 ━ 越短
     let age = (now - toast.created).max(0.0);
@@ -242,7 +268,11 @@ fn draw_toast(
         ));
     }
     bottom.push_str(&color::paint_on("╯", edge, CARD_BG));
-    queue!(buf, MoveTo(x as u16, top as u16 + 2), Print(bottom))?;
+    queue!(
+        buf,
+        MoveTo(x as u16, (top + height - 1) as u16),
+        Print(bottom)
+    )?;
     Ok(())
 }
 
@@ -436,29 +466,30 @@ pub(super) fn draw_overlays(
     toasts: &ToastCenter,
     popup: Option<&Popup>,
 ) -> io::Result<()> {
-    let max_w = cols.saturating_sub(10).min(48);
     let prompt_w = cols.saturating_sub(8).min(56);
     let active = toasts.active(now);
     let bottom_limit = footer_rule_y.saturating_sub(1);
     if cols >= 36 && footer_rule_y >= 8 {
-        let reserved = if toasts.login_prompt.is_some() {
-            LOGIN_PROMPT_ROWS + 1
-        } else {
-            0
-        };
-        for (slot, toast) in active.iter().rev().take(MAX_TOASTS).enumerate() {
-            let offset = slot * TOAST_SLOT + reserved;
-            if bottom_limit < 6 + offset + (TOAST_ROWS - 1) {
+        let mut max_bottom = bottom_limit;
+        if toasts.login_prompt.is_some() {
+            max_bottom = bottom_limit.saturating_sub(LOGIN_PROMPT_ROWS + 1);
+        }
+        for toast in active.iter().rev().take(MAX_TOASTS) {
+            let w = toast_width(toast, cols);
+            let lines = toast_lines(toast, w);
+            let height = lines.len() + 2;
+            // 保持顶部至少留出 1 行，不盖住终端最上边框
+            if max_bottom < height {
                 break;
             }
-            let top = bottom_limit - offset - (TOAST_ROWS - 1);
-            let min_w = 26.min(max_w);
-            let want = display_width(&toast.title)
-                .max(display_width(&toast.message))
-                .saturating_add(8);
-            let w = want.clamp(min_w, max_w);
+            let top = max_bottom + 1 - height;
             let x = cols.saturating_sub(4 + w);
-            draw_toast(buf, palette, toast, now, x, top, w)?;
+            draw_toast(buf, palette, toast, now, x, top, w, &lines)?;
+            if top < 2 {
+                break;
+            }
+            // 卡片之间空 1 行
+            max_bottom = top - 2;
         }
         if let Some(prompt) = toasts.login_prompt.as_ref() {
             let top = bottom_limit.saturating_sub(LOGIN_PROMPT_ROWS - 1);
@@ -495,6 +526,54 @@ mod tests {
         center.prune(10.0);
         assert_eq!(center.len(), 0);
         assert!(center.active(10.0).is_empty());
+    }
+
+    #[test]
+    fn long_toast_expands_and_wraps_without_losing_text() {
+        let palette = &PALETTES[0];
+        let long = format!("开头{}结尾", "超长提示".repeat(8));
+        let mut toasts = ToastCenter::new();
+        toasts.push("提示", long.clone(), NoticeKind::Info, 0.0);
+        let toast = toasts.active(0.1)[0];
+        // 60 列终端：卡片最多 52 列，内容 48 列，需要换 2 行
+        let w = toast_width(toast, 60);
+        assert_eq!(w, 52);
+        let lines = toast_lines(toast, w);
+        assert!(lines.len() > 1 && lines.len() <= TOAST_MAX_LINES);
+        assert!(lines.iter().all(|l| display_width(l) <= w - 4));
+        assert_eq!(lines.concat(), long);
+        // 100 列终端：自动加宽到 72 列上限
+        assert_eq!(toast_width(toast, 100), TOAST_MAX_W);
+
+        let mut buf = Vec::new();
+        draw_overlays(&mut buf, 60, 24, 21, palette, 0.2, &toasts, None).unwrap();
+        let raw = String::from_utf8_lossy(&buf);
+        let mut text = String::new();
+        let mut chars = raw.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\x1b' && chars.peek() == Some(&'[') {
+                chars.next();
+                while let Some(c) = chars.next() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            } else {
+                text.push(ch);
+            }
+        }
+        assert!(text.contains("开头"));
+        assert!(text.contains("结尾"));
+
+        // 短文本仍收窄到最小宽度；中等长度文本会按内容变宽
+        let mut short = ToastCenter::new();
+        short.push("提示", "短文本", NoticeKind::Info, 0.0);
+        let t = short.active(0.1)[0];
+        assert_eq!(toast_width(t, 100), TOAST_MIN_W);
+        let mut medium = ToastCenter::new();
+        medium.push("提示", "A".repeat(40), NoticeKind::Info, 0.0);
+        let t = medium.active(0.1)[0];
+        assert_eq!(toast_width(t, 100), 44);
     }
 
     #[test]

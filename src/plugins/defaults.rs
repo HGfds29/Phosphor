@@ -241,7 +241,7 @@ WASD / HJKL / [ / ] / \ / ? 等菜单自带按键上，否则会优先触发你�
         "type": "module_context",
         "action_id": "clock",
         "plugin": "my-plugin.dll",
-        "version": "0.3.2.0.0013",
+        "version": "0.3.2.1.0014",
         "cols": 120, "rows": 30, "time_ms": 1234,
         "palette": { "name": "熔岩", "stops": [[r,g,b],[r,g,b],...] },
         "theme": { "title": "...", "tagline": "...", "menu_title": "...", "welcome": "..." }
