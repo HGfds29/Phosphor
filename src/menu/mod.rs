@@ -20,6 +20,7 @@ mod event_loop;
 mod login_view;
 mod main_view;
 mod notify;
+mod palette_editor_view;
 mod picker_view;
 mod state;
 #[cfg(test)]

@@ -32,14 +32,17 @@ fn main() {
     color::enable_ansi();
     // 在线服务菜单由服务器统一下发：校验本地 MD5，不一致或损坏时从服务器重新拉取
     online_menu::init_at_startup();
+    // 加载用户自定义配色（Config/palettes.json）
+    let _ = color::load_custom_palettes();
 
     // Config 存在时先读一次插件，让插件主题也能作用到启动横幅/欢迎语；
     // 首次启动时 Config/plugins 还不存在，这次得到的是空注册表。
     let pre = plugins::Registry::load();
-    // 特殊日期优先使用限定配色，其余日期随机挑一套
+    // 特殊日期优先使用限定配色；其次使用用户上次保存的配色；否则随机挑一套
     let (month, day) = modules::clock::local_month_day();
     let seasonal = color::seasonal_palette_for(month, day);
-    let initial_palette = seasonal.unwrap_or_else(color::pick_palette);
+    let preferred = config::palette_preference().and_then(|name| color::find_palette(&name));
+    let initial_palette = seasonal.or(preferred).unwrap_or_else(color::pick_palette);
     let palette = pre.palette(initial_palette);
     let banner = pre.banner(startup::BANNER).to_string();
     let welcome = pre.welcome().to_string();

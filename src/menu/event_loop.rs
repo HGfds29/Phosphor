@@ -26,6 +26,7 @@ use super::actions::{execute_action, handle_online_action};
 use super::login_view::draw_login_screen;
 use super::main_view::draw;
 use super::notify::{NoticeKind, Popup, ToastCenter};
+use super::palette_editor_view::draw_palette_editor;
 use super::picker_view::draw_palette_picker;
 use super::state::*;
 
@@ -165,11 +166,12 @@ pub(super) fn event_loop(
     let start = Instant::now();
     // 当前生效配色：可在主菜单里手动切换，也会在「跟随封面」模式下随网易云封面自动变化
     let mut palette = palette;
-    let mut follow_cover = true;
+    let mut follow_cover = crate::config::palette_preference().is_none();
     let mut last_cover_palette: Option<&'static Palette> = None;
     let mut cover_requested_key = String::new();
     let (cover_tx, cover_rx) = mpsc::channel::<(String, Option<&'static Palette>)>();
     let mut picker: Option<PickerState> = None;
+    let mut palette_editor: Option<PaletteEditor> = None;
     // 当前终端尺寸与「需要整屏清空重绘」标记：窗口缩放/最大化后旧画面会重排，
     // 下一帧必须先 Clear 再画，否则没写到的单元格会残留错位字符。
     let mut viewport = terminal_cols_rows()?;
@@ -845,6 +847,7 @@ pub(super) fn event_loop(
         // ===== 闲置 1 分钟自动进入屏保轮播（任意键返回） =====
         if login_dialog.is_none()
             && picker.is_none()
+            && palette_editor.is_none()
             && popup.is_none()
             && !toasts.has_login_prompt()
             && last_input.elapsed() >= Duration::from_secs(60)
@@ -875,6 +878,16 @@ pub(super) fn event_loop(
                 palette,
                 &server_cfg.url,
                 dialog,
+                draw_time,
+                viewport.0,
+                viewport.1,
+                force_clear,
+            )?;
+        } else if let Some(editor) = palette_editor.as_ref() {
+            draw_palette_editor(
+                out,
+                editor,
+                palette,
                 draw_time,
                 viewport.0,
                 viewport.1,
@@ -948,7 +961,10 @@ pub(super) fn event_loop(
                             }
                         } else {
                         // 启动登录提示：Y 进登录、N 关闭、P 永久不再显示
-                        if login_dialog.is_none() && picker.is_none() && toasts.has_login_prompt() {
+                        if login_dialog.is_none()
+                            && picker.is_none()
+                            && palette_editor.is_none()
+                            && toasts.has_login_prompt() {
                             if let KeyCode::Char(c) = key.code {
                                 match c.to_ascii_lowercase() {
                                     'y' => {
@@ -982,6 +998,7 @@ pub(super) fn event_loop(
                         }
                         if login_dialog.is_none()
                             && picker.is_none()
+                            && palette_editor.is_none()
                             && konami_step(&mut konami_pos, key.code)
                         {
                             follow_cover = false;
@@ -1108,8 +1125,123 @@ pub(super) fn event_loop(
                                 }
                                 _ => login_dialog = Some(dialog),
                             }
+                        } else if let Some(mut editor) = palette_editor.take() {
+                            let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                            let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+                            let mut keep = true;
+                            let mut try_save = false;
+                            match key.code {
+                                KeyCode::Esc => {
+                                    keep = false;
+                                    status = "已取消自定义配色".to_string();
+                                }
+                                KeyCode::Char('s') | KeyCode::Char('S') if ctrl => {
+                                    try_save = true;
+                                }
+                                KeyCode::Up => editor.move_row(-1),
+                                KeyCode::Down => editor.move_row(1),
+                                KeyCode::Tab => editor.cycle_channel(1),
+                                KeyCode::BackTab => editor.cycle_channel(-1),
+                                KeyCode::Left => {
+                                    editor.adjust_channel(if shift { -16 } else { -1 });
+                                }
+                                KeyCode::Right => {
+                                    editor.adjust_channel(if shift { 16 } else { 1 });
+                                }
+                                KeyCode::Enter => {
+                                    if editor.row == PaletteEditor::SAVE_ROW {
+                                        try_save = true;
+                                    } else if editor.row == 0 {
+                                        editor.row = 1;
+                                    } else if editor.row < 3 {
+                                        editor.row += 1;
+                                    } else {
+                                        editor.row = PaletteEditor::SAVE_ROW;
+                                    }
+                                }
+                                KeyCode::Backspace => editor.backspace_name(),
+                                KeyCode::Char(ch) if !ctrl => {
+                                    if editor.row == 0 {
+                                        editor.push_name_char(ch);
+                                    } else if (1..=3).contains(&editor.row) {
+                                        match ch {
+                                            'r' | 'R' => editor.channel = 0,
+                                            'g' | 'G' => editor.channel = 1,
+                                            'b' | 'B' => editor.channel = 2,
+                                            '+' | '=' => {
+                                                editor.adjust_channel(if shift { 16 } else { 1 })
+                                            }
+                                            '-' | '_' => {
+                                                editor.adjust_channel(if shift { -16 } else { -1 })
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                            if try_save {
+                                let result = match editor.edit_index {
+                                    Some(idx) => color::update_custom_palette(
+                                        idx,
+                                        &editor.name,
+                                        editor.current_stops(),
+                                    ),
+                                    None => color::create_custom_palette(
+                                        &editor.name,
+                                        editor.current_stops(),
+                                    ),
+                                };
+                                match result {
+                                    Ok(p) => {
+                                        follow_cover = false;
+                                        palette = p;
+                                        let pref = crate::config::set_palette_preference(p.name);
+                                        status = match pref {
+                                            Ok(()) => format!("当前配色：{}", p.name),
+                                            Err(e) => format!("当前配色：{}（保存默认配色失败：{e}）", p.name),
+                                        };
+                                        let now = start.elapsed().as_secs_f32();
+                                        toasts.push(
+                                            "配色工坊",
+                                            format!("已保存并应用：{}", p.name),
+                                            NoticeKind::Reward,
+                                            now,
+                                        );
+                                        picker = None;
+                                        keep = false;
+                                    }
+                                    Err(err) => {
+                                        editor.error = err;
+                                    }
+                                }
+                            }
+                            if keep {
+                                palette_editor = Some(editor);
+                            } else {
+                                force_clear = true;
+                            }
                         } else if let Some(mut state) = picker {
-                            let count = picker_option_count();
+                            let items = picker_items();
+                            let count = items.len();
+                            if state.selected >= count {
+                                state.selected = count.saturating_sub(1);
+                            }
+                            let selected_item = items
+                                .get(state.selected)
+                                .copied()
+                                .unwrap_or(PickerItem::NewCustom);
+                            let open_new_editor = |state: PickerState,
+                                                   seed: &'static Palette,
+                                                   palette_editor: &mut Option<PaletteEditor>| {
+                                let stops = PaletteEditor::sample_three_stops(seed.stops);
+                                *palette_editor = Some(PaletteEditor::new(
+                                    None,
+                                    color::next_custom_palette_name(),
+                                    stops,
+                                ));
+                                Some(state)
+                            };
                             match key.code {
                                 KeyCode::Up | KeyCode::Char('w') | KeyCode::Char('k') => {
                                     state.selected = if state.selected == 0 {
@@ -1123,32 +1255,130 @@ pub(super) fn event_loop(
                                     state.selected = (state.selected + 1) % count;
                                     picker = Some(state);
                                 }
-                                KeyCode::Enter | KeyCode::Char(' ') => {
-                                    if state.selected == 0 {
+                                KeyCode::Char('n') | KeyCode::Char('N') => {
+                                    let seed = match selected_item {
+                                        PickerItem::Palette { palette: p, .. } => p,
+                                        _ => palette,
+                                    };
+                                    picker = open_new_editor(state, seed, &mut palette_editor);
+                                    force_clear = true;
+                                }
+                                KeyCode::Char('e') | KeyCode::Char('E') => {
+                                    if let PickerItem::Palette {
+                                        palette: p,
+                                        custom_index: Some(idx),
+                                    } = selected_item
+                                    {
+                                        let stops = PaletteEditor::sample_three_stops(p.stops);
+                                        palette_editor = Some(PaletteEditor::new(
+                                            Some(idx),
+                                            p.name.to_string(),
+                                            stops,
+                                        ));
+                                        picker = Some(state);
+                                        force_clear = true;
+                                    } else {
+                                        picker = Some(state);
+                                    }
+                                }
+                                KeyCode::Char('d') | KeyCode::Char('D') => {
+                                    if let PickerItem::Palette {
+                                        palette: p,
+                                        custom_index: Some(idx),
+                                    } = selected_item
+                                    {
+                                        match color::delete_custom_palette(idx) {
+                                            Ok(()) => {
+                                                let was_current =
+                                                    !follow_cover && palette.name == p.name;
+                                                if was_current {
+                                                    palette = &color::PALETTES[0];
+                                                    let _ = crate::config::set_palette_preference(
+                                                        palette.name,
+                                                    );
+                                                    status = format!("当前配色：{}", palette.name);
+                                                }
+                                                let new_count = picker_items().len();
+                                                state.selected =
+                                                    state.selected.min(new_count.saturating_sub(1));
+                                                let now = start.elapsed().as_secs_f32();
+                                                toasts.push(
+                                                    "自定义配色",
+                                                    format!("已删除：{}", p.name),
+                                                    NoticeKind::Info,
+                                                    now,
+                                                );
+                                                picker = Some(state);
+                                                force_clear = true;
+                                            }
+                                            Err(e) => {
+                                                let now = start.elapsed().as_secs_f32();
+                                                toasts.push(
+                                                    "删除失败",
+                                                    e,
+                                                    NoticeKind::Error,
+                                                    now,
+                                                );
+                                                picker = Some(state);
+                                            }
+                                        }
+                                    } else {
+                                        picker = Some(state);
+                                    }
+                                }
+                                KeyCode::Enter | KeyCode::Char(' ') => match selected_item {
+                                    PickerItem::NewCustom => {
+                                        picker = open_new_editor(
+                                            state,
+                                            palette,
+                                            &mut palette_editor,
+                                        );
+                                        force_clear = true;
+                                    }
+                                    PickerItem::FollowCover => {
                                         follow_cover = true;
                                         if let Some(p) = last_cover_palette {
                                             palette = p;
                                             status = format!("配色：跟随封面（{}）", palette.name);
                                         } else {
-                                            status =
-                                                "配色：跟随封面，播放歌曲时自动取封面主色"
-                                                    .to_string();
+                                            status = "配色：跟随封面，播放歌曲时自动取封面主色"
+                                                .to_string();
                                         }
-                                    } else {
-                                        let chosen = &color::PALETTES[state.selected - 1];
+                                        let _ = crate::config::set_palette_preference("random");
+                                        picker = None;
+                                        toasts.push(
+                                            "配色已切换",
+                                            status.clone(),
+                                            NoticeKind::Info,
+                                            start.elapsed().as_secs_f32(),
+                                        );
+                                        force_clear = true;
+                                    }
+                                    PickerItem::Palette {
+                                        palette: chosen,
+                                        custom_index: _,
+                                    } => {
                                         follow_cover = false;
                                         palette = chosen;
-                                        status = format!("当前配色：{}", chosen.name);
+                                        status = match crate::config::set_palette_preference(
+                                            chosen.name,
+                                        ) {
+                                            Ok(()) => format!("当前配色：{}", chosen.name),
+                                            Err(e) => format!(
+                                                "当前配色：{}（保存默认配色失败：{e}）",
+                                                chosen.name
+                                            ),
+                                        };
+                                        picker = None;
+                                        toasts.push(
+                                            "配色已切换",
+                                            status.clone(),
+                                            NoticeKind::Info,
+                                            start.elapsed().as_secs_f32(),
+                                        );
+                                        force_clear = true;
                                     }
-                                    picker = None;
-                                    toasts.push(
-                                        "配色已切换",
-                                        status.clone(),
-                                        NoticeKind::Info,
-                                        start.elapsed().as_secs_f32(),
-                                    );
-                                    force_clear = true;
-                                }
+                                },
                                 KeyCode::Esc
                                 | KeyCode::Char('q')
                                 | KeyCode::Char('Q')
@@ -1329,7 +1559,7 @@ pub(super) fn event_loop(
                                         "↑ ↓ / W S    移动选择".to_string(),
                                         "Enter / →    展开分类 / 打开模块".to_string(),
                                         "← / Space    收起分类".to_string(),
-                                        "C            切换配色方案".to_string(),
+                                        "C            切换配色 / 打开配色工坊".to_string(),
                                         "U            下载已发现的新版本".to_string(),
                                         "Y / N / P    启动登录提示：登录 / 关闭 / 永久不显示".to_string(),
                                         "Q / Esc      退出 Phosphor".to_string(),

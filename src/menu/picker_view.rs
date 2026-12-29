@@ -8,7 +8,7 @@ use crossterm::queue;
 use crate::color::{self, Palette, Rgb};
 use crate::ui::{display_width, draw_too_small, pad_right, queue_clear_screen, truncate_width};
 
-use super::state::picker_option_count;
+use super::state::{PickerItem, picker_items};
 use super::widgets::{bar_line, draw_side_rails, paint_bar, panel_rule, picker_plain_row};
 
 /// 配色方案选择器：独立全屏面板，↑↓ 选择、Enter 应用、Esc 返回
@@ -41,12 +41,13 @@ pub(super) fn draw_palette_picker(
     let inner_w = cols.saturating_sub(6);
     let bar_w = inner_w.min(84).max(1);
     let footer_rule_y = rows_u.saturating_sub(3).max(4);
-    let option_count = picker_option_count();
+    let option_count = picker_items().len();
     let selected = selected.min(option_count - 1);
-    let selected_stops: &[Rgb] = if selected == 0 {
-        last_cover.unwrap_or(palette).stops
-    } else {
-        color::PALETTES[selected - 1].stops
+    let items = picker_items();
+    let selected_stops: &[Rgb] = match items.get(selected) {
+        Some(PickerItem::FollowCover) => last_cover.unwrap_or(palette).stops,
+        Some(PickerItem::Palette { palette: p, .. }) => p.stops,
+        Some(PickerItem::NewCustom) | None => palette.stops,
     };
 
     let mut buf: Vec<u8> = Vec::with_capacity(8192);
@@ -102,43 +103,76 @@ pub(super) fn draw_palette_picker(
 
     let sub = pad_right(
         &truncate_width(
-            "选择配色方案：Enter 应用，Esc 返回；当前会话和进入的模块都会沿用",
+            "选择配色方案：Enter 应用，N 新建自定义配色，Esc 返回；可保存为默认配色",
             inner_w,
         ),
         inner_w,
     );
     queue!(buf, MoveTo(inner_x, 1), Print(color::paint(&sub, dim)))?;
+    let items = picker_items();
+    let list_label = format!("配色列表 {}/{}", selected + 1, items.len());
     queue!(
         buf,
         MoveTo(0, 2),
-        Print(panel_rule(cols, Some("配色列表"), palette.stops, -phase_border))
+        Print(panel_rule(cols, Some(&list_label), palette.stops, -phase_border))
     )?;
 
-    // ===== 选项列表：0 = 跟随封面，1.. = 内置配色 =====
+    // ===== 选项列表：跟随封面 / 内置配色 / 自定义配色 / 新建配色工坊 =====
     let mut y = 3u16;
-    for idx in 0..option_count {
+    let available = footer_rule_y.saturating_sub(3) as usize;
+    let max_rows = if items.len() + 2 <= available {
+        items.len()
+    } else {
+        available.max(1)
+    };
+    let scroll = if items.len() > max_rows {
+        selected
+            .saturating_sub(max_rows / 2)
+            .min(items.len() - max_rows)
+    } else {
+        0
+    };
+    for idx in scroll..(scroll + max_rows).min(items.len()) {
         if y >= footer_rule_y {
             break;
         }
-        let (label, desc, right, opt_stops): (&str, &str, &str, &[Rgb]) = if idx == 0 {
-            (
+        let item = &items[idx];
+        let (label, desc, right, opt_stops): (&str, &str, &str, &[Rgb]) = match item {
+            PickerItem::FollowCover => (
                 "跟随封面",
                 "播放时按封面出现最多的颜色自动生成",
                 if follow_cover { "当前" } else { "自动" },
                 last_cover.unwrap_or(palette).stops,
-            )
-        } else {
-            let p = &color::PALETTES[idx - 1];
-            (
-                p.name,
-                "内置渐变配色",
-                if !follow_cover && palette.name == p.name {
+            ),
+            PickerItem::Palette {
+                palette: p,
+                custom_index,
+            } => {
+                let is_custom = custom_index.is_some();
+                let right = if !follow_cover && palette.name == p.name {
                     "当前"
+                } else if is_custom {
+                    "自定义"
                 } else {
                     "内置"
-                },
-                p.stops,
-            )
+                };
+                (
+                    p.name,
+                    if is_custom {
+                        "自定义渐变 · E 编辑 · D 删除"
+                    } else {
+                        "内置渐变配色"
+                    },
+                    right,
+                    p.stops,
+                )
+            }
+            PickerItem::NewCustom => (
+                "＋ 新建自定义配色",
+                "打开配色工坊，亲手调一套渐变",
+                "工坊",
+                palette.stops,
+            ),
         };
         let prefix = if idx == selected { " ❯ " } else { "   " };
         let left = format!("{prefix}{label}  {desc}");
@@ -201,7 +235,7 @@ pub(super) fn draw_palette_picker(
 
     // ===== 底栏提示 + 当前配色 =====
     let fy = footer_rule_y + 1;
-    let hint = " ↑↓ 选择   Enter 应用   Esc 返回";
+    let hint = " ↑↓ 选择   Enter 应用   N 新建   D 删除   Esc 返回";
     let sw_w = palette.stops.len() * 2 + palette.stops.len().saturating_sub(1);
     let right_plain = format!("当前 {} ", palette.name);
     let right_w = display_width(&right_plain) + sw_w;

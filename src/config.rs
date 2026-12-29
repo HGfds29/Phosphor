@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 /// 默认配置文件内容
 const DEFAULT_CONFIG: &str = r#"# Phosphor 配置文件（首次运行时自动生成）
-version = "0.3.1.1.0012"
+version = "0.3.2.0.0013"
 
 # 配色方案：random 表示每次启动随机
 palette = "random"
@@ -71,6 +71,57 @@ pub fn ensure_config_file() -> io::Result<PathBuf> {
         std::fs::write(&file, DEFAULT_CONFIG)?;
     }
     Ok(file)
+}
+
+/// 读取用户保存的配色偏好；`random` 表示每次随机 / 跟随封面
+pub fn palette_preference() -> Option<String> {
+    let path = config_dir()?.join("config.toml");
+    let text = std::fs::read_to_string(path).ok()?;
+    for line in text.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix("palette") else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(value) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let value = value.trim().trim_matches('"').trim_matches('\'').trim();
+        if !value.is_empty() && value != "random" {
+            return Some(value.to_string());
+        }
+        return None;
+    }
+    None
+}
+
+/// 保存配色偏好到 Config/config.toml（保留其它配置行）
+pub fn set_palette_preference(name: &str) -> io::Result<()> {
+    let file = ensure_config_file()?;
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let escaped = name.trim().replace('\\', "\\\\").replace('"', "\\\"");
+    let new_line = format!("palette = \"{escaped}\"");
+    let mut lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
+    let mut replaced = false;
+    for line in &mut lines {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("palette") && trimmed.contains('=') {
+            *line = new_line.clone();
+            replaced = true;
+            break;
+        }
+    }
+    if !replaced {
+        lines.push(new_line);
+    }
+    let mut out = lines.join("\n");
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    let tmp = file.with_extension("toml.tmp");
+    std::fs::write(&tmp, out)?;
+    let _ = std::fs::remove_file(&file);
+    std::fs::rename(&tmp, &file)
 }
 
 /// 确保插件目录存在，并生成插件 README 与示例插件（不覆盖已有文件）

@@ -2,6 +2,11 @@
 
 #![allow(dead_code)]
 
+use std::path::Path;
+use std::sync::{OnceLock, RwLock};
+
+use serde_json::{Value, json};
+
 /// 24 位 RGB 颜色
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgb {
@@ -380,7 +385,7 @@ pub fn seasonal_palette_for(month: u32, day: u32) -> Option<&'static Palette> {
     }
 }
 
-/// 按名称或别名查找内置配色（插件 theme.palette 使用）
+/// 按名称或别名查找配色（内置配色 + 用户自定义配色；插件 theme.palette 也可使用）
 pub fn find_palette(name: &str) -> Option<&'static Palette> {
     let key = name.trim().to_lowercase();
     let idx = match key.as_str() {
@@ -392,9 +397,12 @@ pub fn find_palette(name: &str) -> Option<&'static Palette> {
         "日落" | "sunset" => 5,
         "紫罗兰" | "violet" => 6,
         "黄金" | "gold" | "golden" => 7,
-        _ => return None,
+        _ => usize::MAX,
     };
-    PALETTES.get(idx)
+    if idx != usize::MAX {
+        return PALETTES.get(idx);
+    }
+    custom_snapshot().into_iter().find(|p| p.name.to_lowercase() == key)
 }
 
 /// 随机挑一套内置配色（借 RandomState 的进程级随机种子，每次启动结果不同）
@@ -413,6 +421,243 @@ pub fn dynamic_palette(name: String, stops: Vec<Rgb>) -> &'static Palette {
     let name: &'static str = Box::leak(name.into_boxed_str());
     let stops: &'static [Rgb] = Box::leak(stops.into_boxed_slice());
     Box::leak(Box::new(Palette { name, stops }))
+}
+
+pub const MAX_CUSTOM_PALETTES: usize = 24;
+pub const MAX_PALETTE_NAME_CHARS: usize = 16;
+
+static CUSTOM_PALETTES: OnceLock<RwLock<Vec<&'static Palette>>> = OnceLock::new();
+
+fn custom_slot() -> &'static RwLock<Vec<&'static Palette>> {
+    CUSTOM_PALETTES.get_or_init(|| RwLock::new(Vec::new()))
+}
+
+fn custom_snapshot() -> Vec<&'static Palette> {
+    custom_slot()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// 用户自定义配色列表（保存在 Config/palettes.json）
+pub fn custom_palettes() -> Vec<&'static Palette> {
+    custom_snapshot()
+}
+
+/// 全部可选配色：内置 + 自定义
+pub fn all_palettes() -> Vec<&'static Palette> {
+    let mut out: Vec<&'static Palette> = PALETTES.iter().collect();
+    out.extend(custom_snapshot());
+    out
+}
+
+pub fn rgb_hex(c: Rgb) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
+}
+
+fn parse_hex_color(text: &str) -> Option<Rgb> {
+    let s = text.trim();
+    let s = s.strip_prefix('#')?;
+    if s.len() != 6 || !s.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(s, 16).ok().map(Rgb::from_hex)
+}
+
+pub fn sanitize_palette_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("配色名称不能为空".into());
+    }
+    if name.chars().count() > MAX_PALETTE_NAME_CHARS {
+        return Err(format!("配色名称不能超过 {MAX_PALETTE_NAME_CHARS} 个字符"));
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '·'))
+    {
+        return Err("配色名称只能包含中英文、数字、空格、-、_、·".into());
+    }
+    Ok(name.to_string())
+}
+
+fn validate_custom_stops(stops: &[Rgb]) -> Result<(), String> {
+    if !(2..=6).contains(&stops.len()) {
+        return Err("自定义配色的色标数量必须在 2~6 个之间".into());
+    }
+    Ok(())
+}
+
+fn custom_name_taken(name: &str, skip_index: Option<usize>, customs: &[&Palette]) -> bool {
+    let key = name.trim().to_lowercase();
+    if PALETTES.iter().any(|p| p.name.to_lowercase() == key) {
+        return true;
+    }
+    customs
+        .iter()
+        .enumerate()
+        .any(|(i, p)| Some(i) != skip_index && p.name.to_lowercase() == key)
+}
+
+/// 解析 `Config/palettes.json`，返回 (名称, 色标) 列表；格式错误会返回可读错误。
+pub fn parse_custom_palettes(text: &str) -> Result<Vec<(String, Vec<Rgb>)>, String> {
+    let value: Value =
+        serde_json::from_str(text).map_err(|e| format!("自定义配色文件解析失败：{e}"))?;
+    let arr = value
+        .as_array()
+        .ok_or_else(|| "自定义配色文件必须是 JSON 数组".to_string())?;
+    if arr.len() > MAX_CUSTOM_PALETTES {
+        return Err(format!("最多保存 {MAX_CUSTOM_PALETTES} 套自定义配色"));
+    }
+    let mut out: Vec<(String, Vec<Rgb>)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (i, item) in arr.iter().enumerate() {
+        let raw_name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("第 {} 项缺少 name", i + 1))?;
+        let name = sanitize_palette_name(raw_name)
+            .map_err(|e| format!("第 {} 项：{e}", i + 1))?;
+        if PALETTES.iter().any(|p| p.name.to_lowercase() == name.to_lowercase()) {
+            return Err(format!("第 {} 项名称与内置配色重复：{name}", i + 1));
+        }
+        if !seen.insert(name.to_lowercase()) {
+            return Err(format!("第 {} 项名称重复：{name}", i + 1));
+        }
+        let raw_stops = item
+            .get("stops")
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("「{name}」缺少 stops 色标数组"))?;
+        if !(2..=6).contains(&raw_stops.len()) {
+            return Err(format!("「{name}」的色标数量必须在 2~6 个之间"));
+        }
+        let mut stops = Vec::with_capacity(raw_stops.len());
+        for raw in raw_stops {
+            let hex = raw
+                .as_str()
+                .ok_or_else(|| format!("「{name}」的色标必须是 #RRGGBB 字符串"))?;
+            let color = parse_hex_color(hex)
+                .ok_or_else(|| format!("「{name}」包含无效颜色：{hex}"))?;
+            stops.push(color);
+        }
+        out.push((name, stops));
+    }
+    Ok(out)
+}
+
+pub fn serialize_custom_palettes(palettes: &[&Palette]) -> String {
+    let arr: Vec<Value> = palettes
+        .iter()
+        .map(|p| {
+            json!({
+                "name": p.name,
+                "stops": p.stops.iter().map(|c| rgb_hex(*c)).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&Value::Array(arr)).unwrap_or_else(|_| "[]".into())
+}
+
+pub fn save_custom_palettes_to(path: &Path, palettes: &[&Palette]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("无法创建配色配置目录：{e}"))?;
+    }
+    let text = serialize_custom_palettes(palettes);
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("无法写入自定义配色文件：{e}"))?;
+    let _ = std::fs::remove_file(path);
+    std::fs::rename(&tmp, path).map_err(|e| format!("无法保存自定义配色文件：{e}"))
+}
+
+pub fn load_custom_palettes_from(path: &Path) -> Result<usize, String> {
+    if !path.exists() {
+        *custom_slot().write().unwrap_or_else(|e| e.into_inner()) = Vec::new();
+        return Ok(0);
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("无法读取 {}：{e}", path.display()))?;
+    let entries = parse_custom_palettes(&text)?;
+    let mut loaded = Vec::with_capacity(entries.len());
+    for (name, stops) in entries {
+        loaded.push(dynamic_palette(name, stops));
+    }
+    let count = loaded.len();
+    *custom_slot().write().unwrap_or_else(|e| e.into_inner()) = loaded;
+    Ok(count)
+}
+
+pub fn load_custom_palettes() -> Result<usize, String> {
+    let Some(path) = crate::config::config_dir().map(|d| d.join("palettes.json")) else {
+        return Ok(0);
+    };
+    load_custom_palettes_from(&path)
+}
+
+fn custom_palettes_path() -> Result<std::path::PathBuf, String> {
+    crate::config::config_dir()
+        .map(|d| d.join("palettes.json"))
+        .ok_or_else(|| "找不到 Config 目录，无法保存自定义配色".to_string())
+}
+
+pub fn next_custom_palette_name() -> String {
+    let customs = custom_snapshot();
+    for n in 1..=999 {
+        let candidate = format!("自定义配色 {n}");
+        if !custom_name_taken(&candidate, None, &customs) {
+            return candidate;
+        }
+    }
+    "自定义配色".into()
+}
+
+pub fn create_custom_palette(raw_name: &str, stops: Vec<Rgb>) -> Result<&'static Palette, String> {
+    let name = sanitize_palette_name(raw_name)?;
+    validate_custom_stops(&stops)?;
+    let mut current = custom_snapshot();
+    if current.len() >= MAX_CUSTOM_PALETTES {
+        return Err(format!("最多保存 {MAX_CUSTOM_PALETTES} 套自定义配色"));
+    }
+    if custom_name_taken(&name, None, &current) {
+        return Err(format!("配色名称已存在：{name}"));
+    }
+    let palette = dynamic_palette(name, stops);
+    current.push(palette);
+    save_custom_palettes_to(&custom_palettes_path()?, &current)?;
+    *custom_slot().write().unwrap_or_else(|e| e.into_inner()) = current;
+    Ok(palette)
+}
+
+pub fn update_custom_palette(
+    index: usize,
+    raw_name: &str,
+    stops: Vec<Rgb>,
+) -> Result<&'static Palette, String> {
+    let name = sanitize_palette_name(raw_name)?;
+    validate_custom_stops(&stops)?;
+    let mut current = custom_snapshot();
+    if index >= current.len() {
+        return Err("要编辑的自定义配色不存在".into());
+    }
+    if custom_name_taken(&name, Some(index), &current) {
+        return Err(format!("配色名称已存在：{name}"));
+    }
+    let palette = dynamic_palette(name, stops);
+    current[index] = palette;
+    save_custom_palettes_to(&custom_palettes_path()?, &current)?;
+    *custom_slot().write().unwrap_or_else(|e| e.into_inner()) = current;
+    Ok(palette)
+}
+
+pub fn delete_custom_palette(index: usize) -> Result<(), String> {
+    let mut current = custom_snapshot();
+    if index >= current.len() {
+        return Err("要删除的自定义配色不存在".into());
+    }
+    current.remove(index);
+    save_custom_palettes_to(&custom_palettes_path()?, &current)?;
+    *custom_slot().write().unwrap_or_else(|e| e.into_inner()) = current;
+    Ok(())
 }
 
 /// 在 Windows 控制台开启 ANSI 转义支持；其他平台无操作
@@ -465,5 +710,46 @@ mod tests {
             .map(|c| c.r as u32 + c.g as u32 + c.b as u32)
             .sum();
         assert!(sum > 4 * 300, "隐藏配色不能太暗，sum={sum}");
+    }
+
+    #[test]
+    fn custom_palette_json_roundtrip_and_validation() {
+        let stops = vec![
+            Rgb::from_hex(0x112233),
+            Rgb::from_hex(0xFF00AA),
+            Rgb::from_hex(0x00FFEE),
+        ];
+        let p = dynamic_palette("测试配色".into(), stops.clone());
+        let text = serialize_custom_palettes(&[p]);
+        let parsed = parse_custom_palettes(&text).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].0, "测试配色");
+        assert_eq!(parsed[0].1, stops);
+        assert_eq!(rgb_hex(Rgb::from_hex(0x0A0B0C)), "#0A0B0C");
+
+        assert!(parse_custom_palettes("not json").is_err());
+        assert!(parse_custom_palettes(r##"[{"name":"","stops":["#000000","#FFFFFF"]}]"##).is_err());
+        assert!(parse_custom_palettes(r##"[{"name":"坏色","stops":["#000000","nope"]}]"##).is_err());
+        assert!(parse_custom_palettes(r##"[{"name":"单色","stops":["#000000"]}]"##).is_err());
+        assert!(parse_custom_palettes(r##"[{"name":"熔岩","stops":["#000000","#FFFFFF"]}]"##).is_err());
+        assert!(parse_custom_palettes(r##"[{"name":"同名","stops":["#000000","#FFFFFF"]},{"name":"同名","stops":["#000000","#FFFFFF"]}]"##).is_err());
+        assert_eq!(sanitize_palette_name("  星夜 Aurora_1  ").unwrap(), "星夜 Aurora_1");
+        assert!(sanitize_palette_name("引号\"禁止").is_err());
+        assert!(sanitize_palette_name("一二三四五六七八九十一二三四五六七").is_err());
+    }
+
+    #[test]
+    fn custom_palette_file_can_be_saved_and_reloaded() {
+        let dir = std::env::temp_dir().join(format!("phosphor-palette-test-{}", std::process::id()));
+        let path = dir.join("palettes.json");
+        let p1 = dynamic_palette("测试存储一".into(), vec![Rgb::new(1, 2, 3), Rgb::new(200, 100, 50)]);
+        let p2 = dynamic_palette("测试存储二".into(), vec![Rgb::new(9, 9, 9), Rgb::new(10, 10, 10), Rgb::new(250, 250, 250)]);
+        save_custom_palettes_to(&path, &[p1, p2]).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let parsed = parse_custom_palettes(&text).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].0, "测试存储一");
+        assert_eq!(parsed[1].1[2], Rgb::new(250, 250, 250));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

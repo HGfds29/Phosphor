@@ -2,6 +2,7 @@ use super::actions::{key_event_json, module_context_json};
 use super::login_view::draw_login_screen;
 use super::main_view::{draw, menu_window_start};
 use super::notify::{NoticeKind, Popup, ToastCenter};
+use super::palette_editor_view::draw_palette_editor;
 use super::picker_view::draw_palette_picker;
 use super::state::*;
 use super::widgets::*;
@@ -45,7 +46,10 @@ use crate::ui::display_width;
 
     #[test]
     fn palette_picker_lists_all_builtin_palettes_and_cover_option() {
-        assert_eq!(picker_option_count(), 1 + color::PALETTES.len());
+        assert_eq!(
+            picker_option_count(),
+            1 + color::PALETTES.len() + color::custom_palettes().len() + 1
+        );
         assert_eq!(current_picker_index(true, &color::PALETTES[0]), 0);
         assert_eq!(current_picker_index(false, &color::PALETTES[3]), 4);
         let mut out = Vec::new();
@@ -87,12 +91,60 @@ use crate::ui::display_width;
         }
         assert!(text.contains("跟随封面"));
         assert!(text.contains("封面 #9D1015"));
+        assert!(text.contains("新建自定义配色"));
         assert!(text.contains("Enter 应用"));
         // 太窄时只画“窗口太小”，不会越界输出整屏
         let mut tiny = Vec::new();
         draw_palette_picker(&mut tiny, &color::PALETTES[0], 0, None, true, 0.0, 30, 10, true).unwrap();
         let tiny_text = String::from_utf8_lossy(&tiny);
         assert!(tiny_text.contains("窗口太小"));
+    }
+
+    #[test]
+    fn palette_editor_draws_fields_preview_and_save_hint() {
+        let mut ed = PaletteEditor::new(
+            None,
+            "霓虹测试".into(),
+            [Rgb::new(10, 20, 30), Rgb::new(40, 50, 60), Rgb::new(70, 80, 90)],
+        );
+        ed.row = 1;
+        ed.channel = 2;
+        let mut out = Vec::new();
+        draw_palette_editor(
+            &mut out,
+            &ed,
+            &color::PALETTES[1],
+            1.4,
+            96,
+            26,
+            true,
+        )
+        .unwrap();
+        let raw = String::from_utf8_lossy(&out);
+        let mut text = String::new();
+        let mut chars = raw.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\x1b' && chars.peek() == Some(&'[') {
+                chars.next();
+                while let Some(c) = chars.next() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            } else {
+                text.push(ch);
+            }
+        }
+        assert!(text.contains("配色工坊"));
+        assert!(text.contains("霓虹测试"));
+        assert!(text.contains("色标 1"));
+        assert!(text.contains("#0A141E"));
+        assert!(text.contains("三个色标实时渐变预览"));
+        assert!(text.contains("保存并应用"));
+        assert!(text.contains("Ctrl+S"));
+        let mut tiny = Vec::new();
+        draw_palette_editor(&mut tiny, &ed, &color::PALETTES[0], 0.0, 30, 10, true).unwrap();
+        assert!(String::from_utf8_lossy(&tiny).contains("窗口太小"));
     }
 
     #[test]
@@ -112,7 +164,7 @@ use crate::ui::display_width;
         );
         assert_eq!(ctx["theme"]["title"], "PHOSPHOR");
         assert_eq!(ctx["version"], crate::version::APP_VERSION);
-        assert_eq!(ctx["version"], "0.3.1.1.0012");
+        assert_eq!(ctx["version"], "0.3.2.0.0013");
 
         let k = key_event_json(&KeyCode::Char('q'), KeyModifiers::NONE);
         assert_eq!(k["type"], "key");
