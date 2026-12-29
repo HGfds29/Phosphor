@@ -1,0 +1,151 @@
+{
+  "schema": 1,
+  "id": "sys-admin-kit",
+  "name": "极客运维箱",
+  "version": "1.0.0",
+  "author": "HGfds29",
+  "description": "网络/端口/进程/系统信息快速排查、DNS 缓存刷新、hosts 快捷打开、指令速查与开发文档直达",
+  "enabled": true,
+  "items": [
+    {
+      "category": "极客运维箱",
+      "id": "ops-sysmon",
+      "requires": ["sysmon"],
+      "name": "实时系统监视",
+      "desc": "打开内置系统监视器，查看 CPU / 内存 / 磁盘 / 网络 Braille 曲线（F9 直达）",
+      "action": {
+        "type": "builtin",
+        "module": "sysmon"
+      }
+    },
+    {
+      "category": "极客运维箱",
+      "id": "ops-net-ip",
+      "name": "网络配置速览",
+      "desc": "执行 ipconfig /all，查看 IP、网关、DHCP 与 DNS（F10 直达）",
+      "action": {
+        "type": "command",
+        "command": "ipconfig /all"
+      }
+    },
+    {
+      "category": "极客运维箱",
+      "id": "ops-net-listen",
+      "name": "监听端口排查",
+      "desc": "列出所有 LISTENING 端口与占用进程 PID，排查端口冲突",
+      "action": {
+        "type": "command",
+        "command": "netstat -ano | findstr LISTENING"
+      }
+    },
+    {
+      "category": "极客运维箱",
+      "id": "ops-net-conn",
+      "name": "活跃连接速查",
+      "desc": "查看当前 ESTABLISHED 外部连接及其 PID",
+      "action": {
+        "type": "command",
+        "command": "netstat -ano | findstr ESTABLISHED"
+      }
+    },
+    {
+      "category": "极客运维箱",
+      "id": "ops-top-cpu",
+      "name": "进程 CPU 占用 Top15",
+      "desc": "用 PowerShell 按累计 CPU 时间排序，找出最吃性能的进程",
+      "action": {
+        "type": "command",
+        "command": "powershell -NoProfile -Command \"Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 Name,CPU,WorkingSet64 | Format-Table -AutoSize\""
+      }
+    },
+    {
+      "category": "极客运维箱",
+      "id": "ops-sys-brief",
+      "name": "系统硬件摘要",
+      "desc": "通过 CIM 查看系统版本、处理器与物理内存（不依赖旧版 wmic）",
+      "action": {
+        "type": "command",
+        "command": "powershell -NoProfile -Command \"Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,LastBootUpTime | Format-List; Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors | Format-List; Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model,TotalPhysicalMemory | Format-List\""
+      }
+    },
+    {
+      "category": "极客运维箱",
+      "id": "ops-dns-flush",
+      "name": "刷新 DNS 缓存（需管理员）",
+      "desc": "执行 ipconfig /flushdns；需以管理员身份运行 Phosphor，否则系统会提示权限不足",
+      "action": {
+        "type": "command",
+        "command": "ipconfig /flushdns"
+      }
+    },
+    {
+      "category": "极客运维箱",
+      "id": "ops-hosts",
+      "name": "记事本打开 hosts",
+      "desc": "用记事本打开系统 hosts（关闭记事本后按 Enter 返回菜单）",
+      "action": {
+        "type": "command",
+        "command": "notepad %SystemRoot%\\System32\\drivers\\etc\\hosts"
+      }
+    },
+    {
+      "category": "极客运维箱",
+      "id": "ops-cheatsheet",
+      "name": "终端指令速查手册",
+      "desc": "常用网络、端口、进程、磁盘与 Git 排查命令一页速查",
+      "action": {
+        "type": "text",
+        "title": "终端指令速查手册",
+        "content": "【网络排查】\n· ipconfig /all                 查看本机全部网卡 IP / 网关 / DNS\n· ping 223.5.5.5 -t             持续 ping 测试连通性（Ctrl+C 停止）\n· tracert baidu.com             追踪路由跳点，定位断点在哪一跳\n· ipconfig /flushdns            清空本地 DNS 解析缓存\n\n【端口与连接】\n· netstat -ano | findstr LISTENING   查看监听端口与占用 PID\n· netstat -ano | findstr :8080      精准查某个端口被谁占用\n· netstat -ano | findstr ESTABLISHED 查看当前已建立的连接\n\n【进程管理】\n· tasklist                          列出当前所有进程\n· tasklist /FI \"PID eq 12345\"       根据 PID 反查进程名\n· PowerShell 查进程详情：\n  Get-Process -Id 12345 | Format-List *\n· 结束进程（请确认 PID 后再执行）：\n  taskkill /PID 12345 /F\n\n【磁盘与系统】\n· chkdsk D: /scan               在线扫描磁盘错误（只扫描不修复）\n· sfc /scannow                  扫描系统文件完整性（需管理员）\n· Get-PSDrive -PSProvider FileSystem   PowerShell 查看各盘剩余空间\n\n【Git 常用速查】\n· git status -sb                紧凑查看分支与改动状态\n· git log --oneline --graph -20 图形化查看最近 20 条提交\n· git diff --stat               查看本次未提交改动的文件统计\n· git stash push -m \"备注\"      临时收起当前改动（别忘 pop）\n\n提示：所有命令也可直接在 PowerShell 里执行；\n带 taskkill /F、sfc 等系统级操作前请确认影响范围。\n\n按 Q / Esc 返回主菜单。"
+      }
+    },
+    {
+      "category": "极客运维箱",
+      "id": "ops-doc-rust",
+      "name": "Rust 标准库文档",
+      "desc": "在默认浏览器打开官方 std 文档",
+      "action": {
+        "type": "url",
+        "url": "https://doc.rust-lang.org/stable/std/"
+      }
+    },
+    {
+      "category": "极客运维箱",
+      "id": "ops-crates",
+      "name": "crates.io 依赖检索",
+      "desc": "在默认浏览器打开 crates.io 搜索 Rust 依赖",
+      "action": {
+        "type": "url",
+        "url": "https://crates.io/"
+      }
+    },
+    {
+      "category": "极客运维箱",
+      "id": "ops-github",
+      "name": "Phosphor 项目主页",
+      "desc": "在默认浏览器打开 HGfds29/Phosphor 官方仓库",
+      "action": {
+        "type": "url",
+        "url": "https://github.com/HGfds29/Phosphor"
+      }
+    }
+  ],
+  "hotkeys": [
+    {
+      "key": "f9",
+      "name": "极客运维箱：实时系统监视",
+      "action": {
+        "type": "builtin",
+        "module": "sysmon"
+      }
+    },
+    {
+      "key": "f10",
+      "name": "极客运维箱：网络配置速览",
+      "action": {
+        "type": "command",
+        "command": "ipconfig /all"
+      }
+    }
+  ]
+}

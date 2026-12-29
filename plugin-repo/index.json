@@ -22,6 +22,39 @@
       "file": "dev_toolbox.json",
       "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/dev_toolbox.json",
       "sha256": "3db162c3b9ebf89f343cf1c8610fe82022be6b482b7df3493b4edd38603f55c5"
+    },
+    {
+      "id": "star-sandbox",
+      "name": "星沙锻造场",
+      "version": "1.0.0",
+      "author": "HGfds29",
+      "category": "原生视觉",
+      "description": "原生 DLL 自绘 Braille 模块：旋涡星系（F8 直达）与交互式引力星沙，跟随主菜单调色板变色",
+      "file": "star_sandbox.dll",
+      "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/star_sandbox.dll",
+      "sha256": "8b625ecdc9d0be91474d45342b0c664b3ee9a70d14bbddbc46544890ce0a67f4"
+    },
+    {
+      "id": "sys-admin-kit",
+      "name": "极客运维箱",
+      "version": "1.0.0",
+      "author": "HGfds29",
+      "category": "工具",
+      "description": "网络/端口/进程/系统信息快速排查、DNS 刷新、hosts 快捷打开、指令速查与开发文档直达（F9/F10 热键）",
+      "file": "sys_admin_kit.json",
+      "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/sys_admin_kit.json",
+      "sha256": "9815843a23803b500ce2f6c784cbd3bd3f5deee59babbe9a1a589dbd80b8a805"
+    },
+    {
+      "id": "neon-ronin",
+      "name": "霓虹浪人主题",
+      "version": "1.0.0",
+      "author": "HGfds29",
+      "category": "主题",
+      "description": "全局主题包：安装并重启后覆盖为青紫霓虹配色与专属点阵横幅，附视觉快捷入口（F6 赛博之眼），卸载重启恢复",
+      "file": "neon_ronin.json",
+      "url": "https://raw.githubusercontent.com/HGfds29/Phosphor/main/plugin-repo/neon_ronin.json",
+      "sha256": "98c3fe6f836ae380c01c89ed86f3bfc7e433c94beaefa905cdcca49789221dce"
     }
   ]
 }

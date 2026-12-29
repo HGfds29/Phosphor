@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "id": "neon-ronin",
+  "name": "霓虹浪人主题",
+  "version": "1.0.0",
+  "author": "HGfds29",
+  "description": "全局主题包：安装并重启后把主菜单切换为青紫霓虹配色与专属点阵横幅，附 3 个视觉模块快捷入口；卸载并重启即可恢复",
+  "enabled": true,
+  "theme": {
+    "colors": [
+      "#00f5d4",
+      "#00bbf9",
+      "#9b5de5",
+      "#f15bb5"
+    ],
+    "banner": "  +----------------------------------------+\n  |    ### #.# ### ### ### #.# ### ###     |\n  |    #.# #.# #.# #.. #.# #.# #.# #.#     |\n  |    ### ### #.# ### ### ### #.# ##.     |\n  |    #.. #.# #.# ..# #.. #.# #.# #.#     |\n  |    #.. #.# ### ### #.. #.# ### #.#     |\n  +----------------------------------------+",
+    "title": "PHOSPHOR",
+    "tagline": "霓虹浪人 · Neon Ronin  //  青紫霓虹矩阵",
+    "menu_title": "浪人导航 // NAV",
+    "welcome": "霓虹已就绪，拔刀吧。",
+    "show_lyrics": true
+  },
+  "items": [
+    {
+      "category": "霓虹浪人",
+      "id": "ronin-eye",
+      "name": "义眼凝视",
+      "desc": "打开内置「赛博之眼」义眼虹膜模块（F6 直达）",
+      "action": {
+        "type": "builtin",
+        "module": "cyber_eye"
+      }
+    },
+    {
+      "category": "霓虹浪人",
+      "id": "ronin-city",
+      "name": "霓虹夜行",
+      "desc": "飞越程序化 3D 线框都市与霓虹光轨",
+      "action": {
+        "type": "builtin",
+        "module": "neon_city"
+      }
+    },
+    {
+      "category": "霓虹浪人",
+      "id": "ronin-rain",
+      "name": "数据残影",
+      "desc": "打开多配色 Matrix 数字雨",
+      "action": {
+        "type": "builtin",
+        "module": "matrix_rain"
+      }
+    },
+    {
+      "category": "霓虹浪人",
+      "id": "ronin-readme",
+      "name": "主题说明与卸载恢复",
+      "desc": "了解全局主题覆盖行为与如何恢复原配色",
+      "action": {
+        "type": "text",
+        "title": "霓虹浪人 · 主题说明",
+        "content": "这是一个官方主题外观包插件。\n\n【它会做什么】\n· 把主菜单配色覆盖为 4 色渐变：霓虹青 #00f5d4 → 电光蓝 #00bbf9 → 赛博紫 #9b5de5 → 洋红 #f15bb5\n· 替换主菜单顶部为专属 44 列纯 ASCII 点阵横幅\n· 修改顶边标题、标语行、菜单分隔线标题与欢迎语\n· 新增「霓虹浪人」分类（3 个视觉模块快捷入口）以及全局热键 F6（打开赛博之眼）\n\n【什么时候生效】\n· 插件放入 Config/plugins/ 后，重启 Phosphor 生效\n· 如果你手动在客户端按 C 切换配色，下次启动时只要本插件仍在，仍会覆盖回主题配色\n\n【如何恢复原主题】\n1. 打开主菜单「在线服务 → 插件中心（GitHub）」，在已安装列表中找到「霓虹浪人主题」并卸载（或直接删除 Config/plugins/neon_ronin.json）\n2. 重启 Phosphor，主菜单即恢复默认配色与横幅\n\n按 Q / Esc 返回主菜单。"
+      }
+    }
+  ],
+  "hotkeys": [
+    {
+      "key": "f6",
+      "name": "霓虹浪人：打开赛博之眼",
+      "action": {
+        "type": "builtin",
+        "module": "cyber_eye"
+      }
+    }
+  ]
+}

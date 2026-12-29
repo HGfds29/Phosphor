@@ -1,0 +1,24 @@
+[package]
+name = "star-sandbox"
+version = "1.0.0"
+edition = "2024"
+description = "Phosphor 官方原生插件：旋涡星系与引力星沙（Braille 自绘全屏模块）"
+authors = ["HGfds29"]
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[workspace]
+
+[dependencies]
+serde_json = "1.0"
+
+[dev-dependencies]
+libloading = "0.8"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
