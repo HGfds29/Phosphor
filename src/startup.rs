@@ -1,6 +1,6 @@
 //! 启动画面与初始化：彩色 ASCII 横幅、欢迎语、旋转初始化动画与行内 Done。
 
-use std::io;
+use std::io::{self, Write};
 use std::time::Duration;
 
 use crate::color::{self, Palette, Rgb};
@@ -30,6 +30,8 @@ pub fn print_splash(banner: &str, palette: &Palette, welcome: &str) {
     let accent = accent_of(palette);
     let msg = format!("  {welcome}");
     println!("{}", color::paint(&msg, accent));
+    // 立即刷出横幅，确保后续初始化旋转动画开始时横幅已经完整显示
+    let _ = io::stdout().flush();
 }
 
 /// 旋转动画期间真正执行初始化（创建 Config 和 plugins 目录、生成默认文件），

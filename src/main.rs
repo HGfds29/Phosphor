@@ -30,8 +30,9 @@ mod server;
 
 fn main() {
     color::enable_ansi();
-    // 在线服务菜单由服务器统一下发：校验本地 MD5，不一致或损坏时从服务器重新拉取
-    online_menu::init_at_startup();
+    // 在线服务菜单启动阶段只读取本地缓存并校验 MD5，不访问网络；
+    // 本地缓存无效时先用内置默认菜单，后台刷新线程再按 MD5 规则从服务器拉取。
+    online_menu::init_local_at_startup();
     // 加载用户自定义配色（Config/palettes.json）
     let _ = color::load_custom_palettes();
 

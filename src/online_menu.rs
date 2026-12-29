@@ -305,7 +305,32 @@ fn fetch_remote(cfg: &ServerConfig) -> Result<OnlineMenuData, String> {
 }
 
 static CURRENT_ITEMS: OnceLock<RwLock<Vec<MenuItem>>> = OnceLock::new();
-static STARTUP_NOTICE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+/// 在线服务菜单后台同步事件：有效的新菜单与校验失败/回退提示。
+pub(crate) enum OnlineMenuEvent {
+    Data(OnlineMenuData),
+    Notice(String),
+}
+
+struct PendingLocalError {
+    message: String,
+    existed: bool,
+}
+
+static PENDING_LOCAL_ERROR: OnceLock<Mutex<Option<PendingLocalError>>> = OnceLock::new();
+
+fn set_pending_local_error(err: Option<PendingLocalError>) {
+    let lock = PENDING_LOCAL_ERROR.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = err;
+    }
+}
+
+fn take_pending_local_error() -> Option<PendingLocalError> {
+    PENDING_LOCAL_ERROR
+        .get()
+        .and_then(|lock| lock.lock().ok().and_then(|mut guard| guard.take()))
+}
 
 pub(crate) fn current_items() -> Vec<MenuItem> {
     CURRENT_ITEMS
@@ -321,19 +346,6 @@ pub(crate) fn set_current_items(items: Vec<MenuItem>) {
     }
 }
 
-pub(crate) fn startup_notice() -> Option<String> {
-    STARTUP_NOTICE
-        .get()
-        .and_then(|m| m.lock().ok().and_then(|g| g.clone()))
-}
-
-fn set_notice(message: Option<String>) {
-    let lock = STARTUP_NOTICE.get_or_init(|| Mutex::new(None));
-    if let Ok(mut guard) = lock.lock() {
-        *guard = message;
-    }
-}
-
 fn local_existed() -> bool {
     cache_dir()
         .ok()
@@ -341,73 +353,82 @@ fn local_existed() -> bool {
         .unwrap_or(false)
 }
 
-/// 启动时调用：优先读取并校验本地缓存 MD5；本地缓存缺失、损坏或 MD5 不符时立即从服务器重新拉取。
-/// 本地缓存有效时立即使用，随后菜单后台轮询会立刻与服务器 MD5 对比并自动更新。
-pub(crate) fn init_at_startup() {
-    let cfg = server::load_config();
+/// 启动阶段只读取并校验本地缓存（不访问网络），保证横幅与初始化动画立即显示。
+/// 本地缓存缺失、损坏或 MD5 不符时先使用内置默认菜单，随后后台刷新线程会从服务器重新拉取并覆盖缓存。
+pub(crate) fn init_local_at_startup() {
     let existed = local_existed();
     match load_local_cache() {
         Ok(local) => {
             set_current_items(local.items);
-            set_notice(None);
-            return;
+            set_pending_local_error(None);
         }
         Err(local_err) => {
-            let remote = if cfg.url.trim().is_empty() {
-                Err("尚未配置账号服务器地址".to_string())
-            } else {
-                fetch_remote(&cfg)
-            };
-            match remote {
-                Ok(remote) => {
-                    let save_err = save_cache(&remote).err();
-                    set_current_items(remote.items);
-                    let notice = if let Some(e) = save_err {
-                        Some(format!("本地在线菜单校验失败且保存缓存失败：{e}"))
-                    } else if existed {
-                        Some(format!(
-                            "{local_err}，已从服务器重新拉取在线服务菜单"
-                        ))
-                    } else {
-                        None
-                    };
-                    set_notice(notice);
-                }
-                Err(remote_err) => {
-                    // 本地缓存无效且无法连接服务器：临时使用内置默认配置，避免菜单缺失
-                    set_current_items(default_items());
-                    set_notice(Some(format!(
-                        "在线服务菜单校验失败（{local_err}），且无法从服务器拉取（{remote_err}），已使用内置默认菜单"
-                    )));
-                }
-            }
+            set_current_items(default_items());
+            set_pending_local_error(Some(PendingLocalError {
+                message: local_err,
+                existed,
+            }));
         }
     }
 }
 
 /// 后台定时从服务器检查在线服务菜单更新；有变化时保存本地并通过 channel 通知菜单刷新。
 /// 进入菜单后先立刻同步一次，之后每 30 秒检查一次。
+/// 若启动时本地缓存无效，首次同步成功后用服务器配置替换内置默认菜单，失败则提示并使用默认菜单。
 pub(crate) fn spawn_refresh_loop(
-    tx: &std::sync::mpsc::Sender<OnlineMenuData>,
+    tx: &std::sync::mpsc::Sender<OnlineMenuEvent>,
 ) -> bool {
     let cfg = server::load_config();
+    let pending_error = take_pending_local_error();
     if cfg.url.trim().is_empty() {
+        if let Some(local) = pending_error {
+            let _ = tx.send(OnlineMenuEvent::Notice(format!(
+                "在线服务菜单校验失败（{}），且无法从服务器拉取（尚未配置账号服务器地址），已使用内置默认菜单",
+                local.message
+            )));
+        }
         return false;
     }
     let tx = tx.clone();
     std::thread::Builder::new()
         .name("phosphor-online-menu".into())
-        .spawn(move || loop {
-            if let Ok(remote) = fetch_remote(&cfg) {
-                let local_md5 = load_local_cache().ok().map(|d| d.md5);
-                if local_md5.as_deref() != Some(remote.md5.as_str()) {
-                    let _ = save_cache(&remote);
-                    if tx.send(remote).is_err() {
-                        break;
+        .spawn(move || {
+            let mut pending_error = pending_error;
+            loop {
+                if let Some(local) = pending_error.take() {
+                    match fetch_remote(&cfg) {
+                        Ok(remote) => {
+                            let save_err = save_cache(&remote).err();
+                            let _ = tx.send(OnlineMenuEvent::Data(remote));
+                            if let Some(e) = save_err {
+                                let _ = tx.send(OnlineMenuEvent::Notice(format!(
+                                    "本地在线菜单校验失败且保存缓存失败：{e}"
+                                )));
+                            } else if local.existed {
+                                let _ = tx.send(OnlineMenuEvent::Notice(format!(
+                                    "{}，已从服务器重新拉取在线服务菜单",
+                                    local.message
+                                )));
+                            }
+                        }
+                        Err(remote_err) => {
+                            let _ = tx.send(OnlineMenuEvent::Notice(format!(
+                                "在线服务菜单校验失败（{}），且无法从服务器拉取（{remote_err}），已使用内置默认菜单",
+                                local.message
+                            )));
+                        }
+                    }
+                } else if let Ok(remote) = fetch_remote(&cfg) {
+                    let local_md5 = load_local_cache().ok().map(|d| d.md5);
+                    if local_md5.as_deref() != Some(remote.md5.as_str()) {
+                        let _ = save_cache(&remote);
+                        if tx.send(OnlineMenuEvent::Data(remote)).is_err() {
+                            break;
+                        }
                     }
                 }
+                std::thread::sleep(Duration::from_secs(30));
             }
-            std::thread::sleep(Duration::from_secs(30));
         })
         .is_ok()
 }
